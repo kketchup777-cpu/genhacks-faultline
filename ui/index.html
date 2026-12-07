@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Faultline — can this test suite actually see a bug?</title>
+<meta name="description" content="Faultline injects real bugs into a repository and reports which ones its own green test suite cannot see. Static report, no network.">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the report</a>
+
+<div class="shell">
+  <header class="masthead">
+    <span class="brand">
+      <svg class="brand__mark" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" focusable="false">
+        <rect x="0.5" y="0.5" width="21" height="21" rx="5" fill="none" stroke="currentColor" stroke-opacity="0.35"></rect>
+        <path d="M2.5 14.5h4l2.2-6 2.6 9.5 2.3-7.5 1.7 4h4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path>
+      </svg>
+      Faultline
+    </span>
+    <span class="masthead__tag">Evidence that a green CI run proves nothing</span>
+    <div class="masthead__meta">
+      <span class="tag" id="source-tag" hidden></span>
+      <span class="tag" id="generated-tag" hidden></span>
+    </div>
+  </header>
+
+  <main id="main">
+    <p class="loading" id="boot">Reading the report…</p>
+
+    <!-- Shown only when no report source can be loaded. -->
+    <section class="empty" id="empty" hidden aria-labelledby="empty-title">
+      <p class="eyebrow">No report found</p>
+      <h1 id="empty-title">This page has nothing to show yet</h1>
+      <p>
+        The UI looked for a report in three places and found none:
+        <code>window.FAULTLINE_REPORT</code> (from <code>report.js</code>),
+        <code>report.json</code>, and the bundled sample
+        <code>fixtures/demo-report.json</code>.
+      </p>
+      <p>Generate one from the repository root — it writes <code>ui/report.json</code> and <code>ui/report.js</code>, then reload this page:</p>
+      <ol>
+        <li><code class="code-block"><b>./eval.sh</b></code></li>
+        <li>Optional, a single repo: <code class="code-block">./eval.sh --only billing-fees</code></li>
+        <li>Open <code>ui/index.html</code> over http (for example <code>python3 -m http.server -d ui 8000</code>) or straight from disk with the bundled sample.</li>
+      </ol>
+      <p class="masthead__tag" style="border:0;padding:0">
+        If you expected the sample report, the file
+        <code>ui/fixtures/demo-report.js</code> may be missing or unreadable.
+      </p>
+    </section>
+
+    <div id="report" hidden>
+      <!-- a) trust score card -->
+      <section class="section" aria-labelledby="trust-title" style="margin-top:26px">
+        <h2 class="visually-hidden" id="trust-title">Trust score</h2>
+        <div class="hero" id="hero"></div>
+      </section>
+
+      <!-- c) repo selector -->
+      <section class="section" aria-labelledby="repos-title">
+        <div class="section__head">
+          <h2 class="section__title" id="repos-title">Repositories</h2>
+          <span class="section__count" id="repos-count"></span>
+          <p class="section__note">Pick a repository to drive the kill matrix and the claim table.</p>
+        </div>
+        <div class="repos" id="repos" role="group" aria-label="Repositories in this report"></div>
+      </section>
+
+      <!-- b) kill matrix -->
+      <section class="section" aria-labelledby="matrix-title">
+        <div class="section__head">
+          <h2 class="section__title" id="matrix-title">Kill matrix</h2>
+          <span class="section__count" id="matrix-count"></span>
+          <p class="section__note">Rows are functions and README claims in the selected repository. Columns are the six failure signatures. Select any filled cell for the diff.</p>
+        </div>
+
+        <div class="toolbar">
+          <label class="field">
+            <span class="visually-hidden">Filter rows by function or claim</span>
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"></circle><path d="M10.6 10.6 14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path></svg>
+            <input type="search" id="row-filter" placeholder="Filter rows — e.g. late_fee" autocomplete="off" spellcheck="false">
+          </label>
+          <div class="segmented" role="group" aria-label="Filter by status" id="status-filter">
+            <button type="button" data-status="all" aria-pressed="true">All rows</button>
+            <button type="button" data-status="survived" aria-pressed="false">Escaped</button>
+            <button type="button" data-status="killed" aria-pressed="false">Killed</button>
+          </div>
+          <p class="toolbar__hint" id="toolbar-hint"></p>
+        </div>
+
+        <div class="brief" id="brief"></div>
+
+        <p class="matrix-caption" id="matrix-caption"></p>
+        <div class="matrix-wrap" id="matrix-wrap" tabindex="0" role="group" aria-label="Kill matrix, scrolls horizontally" aria-describedby="matrix-caption">
+          <table class="matrix" id="matrix">
+            <caption class="visually-hidden">Injected bugs per function and per README claim, by fault class</caption>
+            <thead id="matrix-head"></thead>
+            <tbody id="matrix-body"></tbody>
+          </table>
+        </div>
+
+        <p class="matrix-scroll-hint" id="matrix-scroll-hint" hidden>Swipe the matrix sideways for all six failure signatures →</p>
+
+        <p class="matrix-legend">
+          <span class="key"><i data-s="survived"></i> Escaped — a real bug the suite did not catch</span>
+          <span class="key"><i data-s="killed"></i> Killed — the suite failed, as it should</span>
+          <span class="key"><i data-s="none"></i> No injected bug in that class</span>
+        </p>
+
+        <div id="detail-host"></div>
+      </section>
+
+      <!-- d) claim drift table -->
+      <section class="section" aria-labelledby="claims-title">
+        <div class="section__head">
+          <h2 class="section__title" id="claims-title">Claim drift</h2>
+          <span class="section__count" id="claims-count"></span>
+          <p class="section__note">Every numeric promise Faultline found in the README or a docstring, next to what the code actually does.</p>
+        </div>
+        <div class="table-wrap">
+          <table class="claims" id="claims">
+            <thead>
+              <tr>
+                <th scope="col">README sentence</th>
+                <th scope="col">Status</th>
+                <th scope="col">Claimed</th>
+                <th scope="col">Actual in code</th>
+                <th scope="col">Evidence</th>
+              </tr>
+            </thead>
+            <tbody id="claims-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- e) benchmark strip -->
+      <section class="section" id="bench-section" aria-labelledby="bench-title" hidden>
+        <div class="section__head">
+          <h2 class="section__title" id="bench-title">Benchmark accuracy</h2>
+          <span class="section__count" id="bench-count"></span>
+          <p class="section__note">How Faultline scored against hand-written ground truth. Hover or tap a number for its definition.</p>
+        </div>
+        <div class="bench" id="bench"></div>
+      </section>
+
+      <!-- f) fault class legend -->
+      <section class="section" aria-labelledby="legend-title">
+        <div class="section__head">
+          <h2 class="section__title" id="legend-title">The six ways a suite goes blind</h2>
+          <p class="section__note">Each injected bug belongs to exactly one of these classes.</p>
+        </div>
+        <div class="legend" id="legend"></div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="foot">
+    <span>Faultline · static report · no network requests, no tracking</span>
+    <span id="foot-meta"></span>
+  </footer>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

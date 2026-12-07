@@ -1,0 +1,29 @@
+{
+  "id": "billing-fees-hardened",
+  "title": "Invoice late fees — clamped, with the direction preserved",
+  "kind": "hardened",
+  "one_liner": "PR #214b — the follow-up that replaces abs() with validation and pins every boundary",
+  "story": "Same feature as billing-fees, fixed. late_fee() raises ValueError for a negative balance or a negative day count instead of taking an absolute value, clamps the raw number at FEE_CAP = 25.00 without erasing its sign, and rounds through billing/money.py. The suite asserts exact hand-computed values at the cap (1250 * 0.02 * 1 == 25.00), one cent under it (24.98) and one cent over it (clamped to 25.00), covers the inclusive waiver window, and drives the CLI through main() rather than patching it. The README numbers are copied out of the constants, so nothing drifts.",
+  "domain": "billing",
+  "test_command": [
+    "{python}",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "tests",
+    "-q"
+  ],
+  "expected_verdict": "HARDENED",
+  "gt_escapes": [],
+  "gt_claims": [
+    {
+      "match": "--aging",
+      "status": "verified"
+    },
+    {
+      "match": "--limit",
+      "status": "verified"
+    }
+  ]
+}

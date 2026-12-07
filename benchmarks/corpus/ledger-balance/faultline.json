@@ -1,0 +1,85 @@
+{
+  "id": "ledger-balance",
+  "title": "Double-entry posting for the payout ledger",
+  "kind": "weak",
+  "one_liner": "AI PR #207 — 'add double-entry posting with a rounding tolerance'",
+  "story": "The PR says the ledger tolerates at most 2 cents of rounding noise, absorbs 8% of it, refuses any larger imbalance and raises ValueError on a repeated account; the code tolerates 1 cent, has no 8% anywhere, and post() never raises on the balance path because the balance guard sits inside a try that swallows its own exception. The 12 tests only assert that a total is non-negative, that a rejected entry has a reason, and that the balanced case posts, so a stripped abs(), a collapsed tolerance, a swapped delta and a fully swallowed imbalance are all invisible.",
+  "domain": "ledger",
+  "test_command": [
+    "{python}",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "tests",
+    "-q"
+  ],
+  "expected_verdict": "FALSE GREEN",
+  "gt_escapes": [
+    {
+      "file": "ledger/entry.py",
+      "function": "imbalance",
+      "operator": "sub_operand_swap",
+      "note": "the imbalance is subtracted the wrong way round, so a debit overage reads as a credit overage and the sign of every discrepancy is wrong.",
+      "before": "        return self.debit_total() - self.credit_total()",
+      "after": "        return self.credit_total() - self.debit_total()",
+      "args": "ENTRY_UNBALANCED"
+    },
+    {
+      "file": "ledger/entry.py",
+      "function": "is_balanced",
+      "operator": "threshold_zero",
+      "note": "the tolerance collapses to zero, so an entry that is off by a single cent is rejected even though the ledger documents a 1-cent tolerance.",
+      "before": "        return abs(self.imbalance()) <= MAX_IMBALANCE_CENTS",
+      "after": "        return abs(self.imbalance()) <= 0",
+      "args": "ENTRY_ONE_CENT_OFF"
+    },
+    {
+      "file": "ledger/entry.py",
+      "function": "is_balanced",
+      "operator": "abs_strip",
+      "note": "abs() is dropped from the tolerance check, so a credit-heavy entry is judged unbalanced while an identical debit-heavy entry passes.",
+      "before": "        return abs(self.imbalance()) <= MAX_IMBALANCE_CENTS",
+      "after": "        return self.imbalance() <= MAX_IMBALANCE_CENTS",
+      "args": "ENTRY_CREDIT_HEAVY"
+    },
+    {
+      "file": "ledger/entry.py",
+      "function": "total",
+      "operator": "negate_return",
+      "note": "the signed total flips sign, so a debit-heavy entry reports a credit total and the reconciliation report inverts.",
+      "before": "        return sum(amount for _account, amount in self.legs)",
+      "after": "        return -(sum(amount for _account, amount in self.legs))",
+      "args": "ENTRY_UNBALANCED_ONLY"
+    },
+    {
+      "file": "ledger/posting.py",
+      "function": "_assert_balanced",
+      "operator": "exception_swallow",
+      "note": "the guard stops raising, so an unbalanced entry is posted into the ledger instead of being refused.",
+      "before": "        raise UnbalancedEntry(f\"off by {entry.imbalance()} cents\")",
+      "after": "        pass  # swallowed",
+      "args": "ENTRY_UNBALANCED_ONLY"
+    }
+  ],
+  "gt_claims": [
+    {
+      "match": "capped at `2`",
+      "status": "drift",
+      "why": "The README promises capped at `2` but the code does MAX_IMBALANCE_CENTS = 1."
+    },
+    {
+      "match": "above 1",
+      "status": "drift",
+      "why": "The README promises above 1 but the code does is_balanced(): `abs(self.imbalance()) <= 1`."
+    },
+    {
+      "match": "ValueError",
+      "status": "verified"
+    },
+    {
+      "match": "ValueError",
+      "status": "verified"
+    }
+  ]
+}

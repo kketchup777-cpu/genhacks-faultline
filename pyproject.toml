@@ -1,0 +1,19 @@
+[project]
+name = "faultline"
+version = "0.1.0"
+description = "Deterministic sabotage + claim-drift verification for AI-written pull requests"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = []
+
+[project.scripts]
+faultline = "faultline.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.faultline]
+report-schema = "faultline/report@1"

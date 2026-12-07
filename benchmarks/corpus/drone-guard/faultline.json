@@ -1,0 +1,98 @@
+{
+  "id": "drone-guard",
+  "title": "Drone wind gate — abort before the gust hits",
+  "kind": "weak",
+  "one_liner": "AI PR #88 — 'add a wind and gust abort gate to the pre-flight checklist'",
+  "story": "The PR claims the gate aborts above 20 m/s and refuses anything past the gust budget; the code does compute (gust - wind) / GUST_MARGIN and compares it to GUST_ABORT_RISK = 0.75, but nothing in the suite ever checks which side of the comparison the flight lands on. Every gate test asserts membership in {'ABORT', 'NO-GO'} or assertIsNotNone, the boundary value (spread 7.4 vs 7.5) is never exercised, one test patches drone.guard.risk_score itself and then asserts the mock was called, and the README documents `--strict` (no such flag) and a doctest claim of ABORT at 17.4 m/s where the code returns NO-GO.",
+  "domain": "drone",
+  "test_command": [
+    "{python}",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "tests",
+    "-q"
+  ],
+  "expected_verdict": "FALSE GREEN",
+  "gt_claims": [
+    {
+      "match": "--strict",
+      "status": "drift",
+      "why": "The README promises --strict but the code does flag not defined."
+    },
+    {
+      "match": "'ABORT'",
+      "status": "drift",
+      "why": "The README promises 'ABORT' but the code does 'NO-GO'."
+    },
+    {
+      "match": "above 20",
+      "status": "verified"
+    },
+    {
+      "match": "ceiling is **90",
+      "status": "verified"
+    }
+  ],
+  "gt_escapes": [
+    {
+      "file": "drone/guard.py",
+      "function": "evaluate",
+      "operator": "comparison_flip",
+      "note": "the gust gate aborts when risk is *below* the limit and clears the flight when it is above — the gate is inverted.",
+      "before": "    if risk >= GUST_ABORT_RISK:",
+      "after": "    if risk <= GUST_ABORT_RISK:",
+      "args": [
+        20.0,
+        30.0
+      ]
+    },
+    {
+      "file": "drone/guard.py",
+      "function": "risk_score",
+      "operator": "clamp_drop",
+      "note": "the 0..1 clamp is dropped, so one gust reports a risk of 10 and every comparison downstream is meaningless.",
+      "before": "    return max(0.0, min(value, 1.0))",
+      "after": "    return max(0.0, value)",
+      "args": [
+        10.0,
+        110.0
+      ]
+    },
+    {
+      "file": "drone/guard.py",
+      "function": "risk_score",
+      "operator": "sub_operand_swap",
+      "note": "the gust spread is computed backwards, so a calm report scores as a full risk and the gate aborts a safe flight.",
+      "before": "    spread = gust - wind",
+      "after": "    spread = wind - gust",
+      "args": [
+        10.0,
+        25.0
+      ]
+    },
+    {
+      "file": "drone/wind.py",
+      "function": "normalize",
+      "operator": "negate_return",
+      "note": "a heading is mirrored to a negative bearing instead of being normalised to 0..359.",
+      "before": "    return heading % 360",
+      "after": "    return -(heading % 360)",
+      "args": [
+        450
+      ]
+    },
+    {
+      "file": "drone/guard.py",
+      "function": "ceiling_status",
+      "operator": "threshold_zero",
+      "note": "the ceiling limit collapses to zero, so any planned altitude is reported as OVER.",
+      "before": "    if altitude_m > CEILING_M:",
+      "after": "    if altitude_m > 0:",
+      "args": [
+        10.0
+      ]
+    }
+  ]
+}

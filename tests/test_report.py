@@ -1,0 +1,313 @@
+"""Tests for report assembly, the trust score, and the benchmark scorer.
+
+The trust score is a *published formula*, so it is tested against hand-computed values. If the
+formula in `report.py` and the formula in the README ever disagree, this test is the tripwire.
+"""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from faultline import report as report_mod
+from scripts import score as score_mod
+
+
+def _failure(**overrides) -> dict:
+    base = {
+        "mutant_id": "r::pkg/m.py::f::abs_strip::0",
+        "operator": "abs_strip",
+        "fault_class": "sign_flip",
+        "function": "f",
+        "file": "pkg/m.py",
+        "line": 3,
+        "status": "survived",
+        "proof": "real",
+        "mock_shadowed": False,
+        "diff": "-a\n+b",
+        "description": "removes abs()",
+        "detected_by": [],
+    }
+    base.update(overrides)
+    return base
+
+
+def _section(**overrides) -> dict:
+    section = {
+        "id": "demo",
+        "title": "Demo",
+        "kind": "weak",
+        "one_liner": "a PR",
+        "story": "a story",
+        "test_command": "python -m unittest",
+        "suite": {"command": "python -m unittest", "exit_code": 0, "tests_run": 5, "failed": 0, "green": True},
+        "counts": {"mutants": 10, "killed": 6, "survived": 4, "invalid": 0},
+        "failures": [
+            _failure(mutant_id="r::a::1", proof="real"),
+            _failure(mutant_id="r::a::2", proof="equivalent"),
+            _failure(mutant_id="r::a::3", proof="unproven"),
+            _failure(mutant_id="r::a::4", status="killed", proof="n/a", detected_by=["test_x"]),
+        ],
+        "claims": [
+            {"claim_id": "c1", "kind": "numeric_cap", "status": "drift", "text": "cap $250", "claimed": "$250", "actual": "25", "evidence": "m.py:1", "why": ""},
+            {"claim_id": "c2", "kind": "numeric_cap", "status": "verified", "text": "limit 30", "claimed": "30", "actual": "30", "evidence": "m.py:2", "why": ""},
+        ],
+        "repair": {"countertests_verified": 1, "countertests_rejected": 0, "projected_kill_rate": None},
+        "mock_shadowed": 0,
+    }
+    section.update(overrides)
+    return section
+
+
+class TrustScoreTests(unittest.TestCase):
+    def test_formula_is_hand_checkable(self) -> None:
+        section = report_mod.finalize_section(_section())
+        # 6 killed vs 1 real escape -> 6/7 detection, gap 14.29 ; the unproven and the
+        # equivalent survivor are both excluded from the score and reported separately.
+        self.assertAlmostEqual(section["penalties"]["detection_gap"], 14.29, places=2)
+        self.assertAlmostEqual(section["penalties"]["doc_drift"], 6.0, places=2)
+        self.assertEqual(section["considered"], 7)
+        self.assertEqual(section["penalties"].get("needs_review", 1), 1)
+        self.assertEqual(section["trust_score"], 80)
+        self.assertEqual(section["verdict"], "FALSE GREEN")
+        self.assertEqual(section["grade"], "B")
+
+    def test_equivalent_mutants_do_not_lower_the_score(self) -> None:
+        """A rewrite that changes nothing must not be counted as a missed bug."""
+        base_failures = [
+            _failure(mutant_id="r::a::1", proof="real"),
+            _failure(mutant_id="r::a::4", status="killed", proof="n/a"),
+        ]
+        baseline = report_mod.finalize_section(_section(failures=base_failures))
+        with_equivalents = report_mod.finalize_section(
+            _section(
+                failures=base_failures
+                + [_failure(mutant_id=f"r::eq::{index}", proof="equivalent") for index in range(6)]
+            )
+        )
+        self.assertEqual(with_equivalents["trust_score"], baseline["trust_score"])
+        self.assertEqual(with_equivalents["equivalent_escapes"], 6)
+
+    def test_doc_drift_penalty_scales_with_the_share_of_wrong_claims(self) -> None:
+        claim = lambda status: {  # noqa: E731 - a throwaway builder for this test
+            "claim_id": "c",
+            "kind": "numeric_cap",
+            "status": status,
+            "text": "",
+            "claimed": "",
+            "actual": "",
+            "evidence": "",
+            "why": "",
+        }
+        all_wrong = report_mod.finalize_section(_section(claims=[claim("drift")] * 4))
+        half_wrong = report_mod.finalize_section(
+            _section(claims=[claim("drift"), claim("drift"), claim("verified"), claim("verified")])
+        )
+        self.assertEqual(all_wrong["penalties"]["doc_drift"], 12.0)
+        self.assertEqual(half_wrong["penalties"]["doc_drift"], 6.0)
+
+    def test_clean_repo_scores_full_marks(self) -> None:
+        section = report_mod.finalize_section(
+            _section(
+                failures=[_failure(mutant_id="r::k", status="killed", proof="n/a")],
+                counts={"mutants": 6, "killed": 6, "survived": 0, "invalid": 0},
+                claims=[],
+            )
+        )
+        self.assertEqual(section["trust_score"], 100)
+        self.assertEqual(section["grade"], "A+")
+        self.assertEqual(section["verdict"], "HARDENED")
+
+    def test_weak_repo_scores_false_green(self) -> None:
+        section = report_mod.finalize_section(
+            _section(
+                counts={"mutants": 10, "killed": 1, "survived": 9, "invalid": 0},
+                failures=[_failure(mutant_id=f"r::{i}", proof="real") for i in range(8)],
+                claims=[
+                    {"claim_id": "c1", "kind": "numeric_cap", "status": "drift", "text": "", "claimed": "", "actual": "", "evidence": "", "why": ""},
+                    {"claim_id": "c2", "kind": "numeric_cap", "status": "drift", "text": "", "claimed": "", "actual": "", "evidence": "", "why": ""},
+                ],
+            )
+        )
+        self.assertEqual(section["verdict"], "FALSE GREEN")
+        self.assertEqual(section["grade"], "F")
+        self.assertLessEqual(section["trust_score"], 50)
+
+    def test_mock_shadowing_and_red_suite_reduce_the_score(self) -> None:
+        section = report_mod.finalize_section(
+            _section(
+                failures=[
+                    _failure(mutant_id="r::k", status="killed", proof="n/a"),
+                    _failure(mutant_id="r::s", proof="real", mock_shadowed=True),
+                ],
+                counts={"mutants": 2, "killed": 1, "survived": 1, "invalid": 0},
+                claims=[],
+                suite={"command": "x", "exit_code": 1, "tests_run": 5, "failed": 1, "green": False},
+            )
+        )
+        self.assertGreater(section["penalties"]["mock_shadowed"], 0)
+        self.assertEqual(section["penalties"]["suite_red"], 5.0)
+        self.assertLess(section["trust_score"], 100)
+
+    def test_projected_kill_rate_counts_verified_countertests(self) -> None:
+        section = report_mod.finalize_section(
+            _section(
+                counts={"mutants": 10, "killed": 6, "survived": 4, "invalid": 0},
+                repair={"countertests_verified": 3, "countertests_rejected": 1, "projected_kill_rate": None},
+            )
+        )
+        self.assertAlmostEqual(section["repair"]["projected_kill_rate"], 0.9, places=3)
+
+    def test_headline_is_derived_not_hand_written(self) -> None:
+        section = report_mod.finalize_section(_section())
+        self.assertIn("1 of 10", section["headline"])
+        self.assertIn("5 tests", section["subline"])
+
+
+class ReportShapeTests(unittest.TestCase):
+    def test_report_matches_the_published_schema(self) -> None:
+        sections = [report_mod.finalize_section(_section())]
+        built = report_mod.build_report(sections, metrics={"runtime_seconds": 1.5})
+        self.assertEqual(built["schema"], "faultline/report@1")
+        for key in ("generated_at", "generator", "summary", "fault_classes", "repos", "metrics"):
+            self.assertIn(key, built)
+        summary = built["summary"]
+        for key in (
+            "trust_score",
+            "grade",
+            "verdict",
+            "headline",
+            "subline",
+            "mutants_total",
+            "killed",
+            "survived",
+            "invalid",
+            "kill_rate",
+            "escape_count",
+            "real_escapes",
+            "equivalent_escapes",
+            "mock_shadowed",
+            "claims_total",
+            "claims_verified",
+            "claims_drifted",
+            "claims_unverifiable",
+            "runtime_seconds",
+            "repos_scanned",
+            "projected_kill_rate",
+        ):
+            self.assertIn(key, summary, key)
+        self.assertEqual(
+            [entry["id"] for entry in built["fault_classes"]],
+            list(report_mod.FAULT_CLASSES),
+        )
+        self.assertLessEqual(summary["trust_score"], 100)
+        self.assertGreaterEqual(summary["trust_score"], 0)
+
+    def test_json_and_js_are_written_and_agree(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            built = report_mod.build_report([report_mod.finalize_section(_section())])
+            json_path, js_path = report_mod.write_report(built, Path(tmp))
+            payload = json.loads(json_path.read_text(encoding="utf-8"))
+            self.assertEqual(payload["schema"], "faultline/report@1")
+            js = js_path.read_text(encoding="utf-8")
+            self.assertIn("window.FAULTLINE_REPORT = ", js)
+            embedded = js.split("window.FAULTLINE_REPORT = ", 1)[1].rstrip().rstrip(";")
+            self.assertEqual(json.loads(embedded), payload)
+
+    def test_summary_headline_uses_aggregate_numbers(self) -> None:
+        sections = [report_mod.finalize_section(_section()) for _ in range(3)]
+        built = report_mod.build_report(sections)
+        self.assertIn("3 of 30", built["summary"]["headline"])
+        self.assertEqual(built["summary"]["repos_scanned"], 3)
+
+
+class ScorerTests(unittest.TestCase):
+    def _truth(self) -> dict[str, score_mod.GroundTruth]:
+        return {
+            "demo": score_mod.GroundTruth(
+                id="demo",
+                kind="weak",
+                expected_verdict="FALSE GREEN",
+                escapes=[
+                    {"file": "pkg/m.py", "function": "f", "operator": "abs_strip"},
+                    {"file": "pkg/m.py", "function": "g", "operator": "*"},
+                ],
+                claims=[{"match": "$250", "status": "drift"}],
+            )
+        }
+
+    def _report(self) -> dict:
+        survivors = [
+            _failure(mutant_id="1", function="f", operator="abs_strip", file="pkg/m.py", proof="real"),
+            _failure(mutant_id="2", function="g", operator="comparison_flip", file="pkg/m.py", proof="real"),
+            _failure(mutant_id="3", function="h", operator="return_none", file="pkg/m.py", proof="real"),
+            _failure(mutant_id="4", function="f", operator="clamp_drop", file="pkg/m.py", proof="equivalent"),
+        ]
+        section = {
+            "id": "demo",
+            "kind": "weak",
+            "verdict": "FALSE GREEN",
+            "trust_score": 20,
+            "failures": survivors,
+            "claims": [
+                {"claim_id": "c1", "status": "drift", "text": "Late fees are capped at $250", "claimed": "$250"},
+                {"claim_id": "c2", "status": "verified", "text": "limit 30", "claimed": "30"},
+            ],
+        }
+        return {
+            "repos": [section],
+            "summary": {
+                "mutants_total": 12,
+                "killed": 8,
+                "survived": 4,
+                "real_escapes": 3,
+                "equivalent_escapes": 1,
+                "runtime_seconds": 9.0,
+                "kill_rate": 0.6,
+            },
+        }
+
+    def test_matching_counts_skip_equivalent_mutants(self) -> None:
+        result = score_mod.score(self._report(), self._truth())
+        # 3 proven survivors reported, 2 of them match a labelled escape.
+        self.assertEqual(result["predicted_escapes"], 3)
+        self.assertEqual(result["true_positives"], 2)
+        self.assertAlmostEqual(result["escape_recall"], 1.0, places=4)
+
+    def test_precision_comes_from_the_independent_audit(self) -> None:
+        """Precision must not be computed from a curated sample of interesting bugs."""
+        audited = {"1": True, "2": True, "3": False}
+        result = score_mod.score(self._report(), self._truth(), audited=audited)
+        self.assertAlmostEqual(result["escape_precision"], 0.6667, places=4)
+        self.assertEqual(result["audited_findings"], 3)
+
+    def test_a_refuted_match_earns_no_recall_credit(self) -> None:
+        # Mutant "1" matches a labelled escape but the auditor refuted it.
+        audited = {"1": False, "2": True, "3": True}
+        result = score_mod.score(self._report(), self._truth(), audited=audited)
+        self.assertEqual(result["true_positives"], 1)
+
+    def test_claim_matching(self) -> None:
+        result = score_mod.score(self._report(), self._truth())
+        self.assertEqual(result["claim_true_positives"], 1)
+        self.assertAlmostEqual(result["claim_drift_precision"], 1.0, places=4)
+        self.assertAlmostEqual(result["claim_drift_recall"], 1.0, places=4)
+
+    def test_verdict_miss_is_visible(self) -> None:
+        report = self._report()
+        report["repos"][0]["verdict"] = "HARDENED"
+        result = score_mod.score(report, self._truth())
+        self.assertAlmostEqual(result["verdict_accuracy"], 0.0)
+        self.assertFalse(result["verdict_per_repo"][0]["hit"])
+
+    def test_naive_baseline_is_strictly_worse(self) -> None:
+        baseline = score_mod.naive_baseline(self._report())
+        self.assertEqual(baseline["reported_escapes"], 4)
+        self.assertEqual(baseline["real_bugs"], 3)
+        self.assertAlmostEqual(baseline["real_bugs"] / baseline["reported_escapes"], 0.75, places=4)
+
+
+if __name__ == "__main__":
+    unittest.main()

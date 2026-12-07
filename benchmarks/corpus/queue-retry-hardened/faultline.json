@@ -1,0 +1,29 @@
+{
+  "id": "queue-retry-hardened",
+  "title": "Exponential-backoff retry policy for the jobs queue (hardened)",
+  "kind": "hardened",
+  "one_liner": "AI PR #419 — 'pin the retry boundary tests the first PR skipped'",
+  "story": "Same feature as queue-retry, rebuilt with the classic failures covered: the delay curve and its cap, the retry/dead-letter boundary at MAX_ATTEMPTS - 1 / MAX_ATTEMPTS / MAX_ATTEMPTS + 1, the ValueError path for a one-attempt budget and the duplicate window are all asserted exactly, and the runner is exercised through an injected sleeper so nothing in the suite replaces the code it checks. Every number in the README is copied out of the constants, and no candidate mutation of the policy, runner, dedupe or report module survives the suite by hand-checked mutation.",
+  "domain": "queue",
+  "test_command": [
+    "{python}",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "tests",
+    "-q"
+  ],
+  "expected_verdict": "HARDENED",
+  "gt_escapes": [],
+  "gt_claims": [
+    {
+      "match": "3 attempts",
+      "status": "verified"
+    },
+    {
+      "match": "capped at `30`",
+      "status": "verified"
+    }
+  ]
+}

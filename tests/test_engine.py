@@ -1,0 +1,240 @@
+"""End-to-end tests for the engine: a synthetic weak/hardened pair, not the real corpus.
+
+The real corpus is scored separately by `./eval.sh`. This test keeps the engine honest on its
+own terms: correct report shape, correct plumbing of survivor→oracle→counter-test, and the
+weak/hardened separation the product is sold on.
+"""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+from faultline import engine, report
+
+WEAK_MODULE = '''
+"""Wind abort gate."""
+
+MAX_WIND = 20.0
+
+
+def should_abort(speed, gust_factor=1.2):
+    """Abort a flight when the effective wind is too strong."""
+    effective = speed * gust_factor
+    return effective > MAX_WIND
+
+
+def margin(speed, limit=MAX_WIND):
+    """Headroom between the current wind and the limit."""
+    return limit - speed
+'''
+
+WEAK_TESTS = '''
+import unittest
+from drone import guard
+
+
+class GuardTests(unittest.TestCase):
+    def test_returns_something(self):
+        self.assertIsNotNone(guard.should_abort(1.0))
+
+    def test_verdict_is_a_bool(self):
+        self.assertIn(guard.should_abort(5.0), (True, False))
+
+    def test_margin_is_a_number(self):
+        self.assertGreater(abs(guard.margin(3.0)), 0)
+'''
+
+HARDENED_MODULE = '''
+"""Wind abort gate."""
+
+MAX_WIND = 20.0
+
+
+def should_abort(speed, gust_factor=1.2):
+    """Abort a flight when the effective wind is too strong."""
+    effective = speed * gust_factor
+    return effective > MAX_WIND
+
+
+def margin(speed, limit=MAX_WIND):
+    """Headroom between the current wind and the limit."""
+    return limit - speed
+'''
+
+HARDENED_TESTS = '''
+import unittest
+from drone import guard
+
+
+class GuardTests(unittest.TestCase):
+    def test_calm_wind_does_not_abort(self):
+        self.assertFalse(guard.should_abort(5.0))
+
+    def test_strong_wind_aborts(self):
+        self.assertTrue(guard.should_abort(30.0))
+
+    def test_boundary_is_exclusive(self):
+        # 20 / 1.0 is exactly the limit: not above it, so no abort.
+        self.assertFalse(guard.should_abort(20.0, 1.0))
+        self.assertTrue(guard.should_abort(20.0001, 1.0))
+
+    def test_gust_factor_scales_the_decision(self):
+        self.assertTrue(guard.should_abort(11.0, 2.0))
+        self.assertFalse(guard.should_abort(9.0, 2.0))
+
+    def test_margin_is_signed(self):
+        self.assertEqual(guard.margin(15.0), 5.0)
+        self.assertEqual(guard.margin(25.0), -5.0)
+
+    def test_margin_default_uses_the_constant(self):
+        self.assertEqual(guard.margin(0.0), guard.MAX_WIND)
+'''
+
+MANIFEST = {
+    "title": "Wind gate",
+    "one_liner": "AI PR — abort a flight when the wind is too strong",
+    "story": "The gate is a single comparison against a tuned limit.",
+    "domain": "drone",
+    "test_command": ["{python}", "-m", "unittest", "discover", "-s", "tests", "-q"],
+}
+
+
+def _fixture(root: Path, slug: str, *, kind: str, tests: str, readme: str) -> Path:
+    path = root / slug
+    (path / "drone").mkdir(parents=True, exist_ok=True)
+    (path / "tests").mkdir(parents=True, exist_ok=True)
+    (path / "drone" / "__init__.py").write_text("", encoding="utf-8")
+    module = WEAK_MODULE if kind == "weak" else HARDENED_MODULE
+    (path / "drone" / "guard.py").write_text(textwrap.dedent(module).lstrip("\n"), encoding="utf-8")
+    (path / "tests" / "__init__.py").write_text("", encoding="utf-8")
+    (path / "tests" / "test_guard.py").write_text(textwrap.dedent(tests).lstrip("\n"), encoding="utf-8")
+    (path / "README.md").write_text(textwrap.dedent(readme).lstrip("\n"), encoding="utf-8")
+    manifest = dict(MANIFEST, id=slug, kind=kind)
+    manifest["expected_verdict"] = "FALSE GREEN" if kind == "weak" else "HARDENED"
+    manifest["gt_escapes"] = []
+    manifest["gt_claims"] = []
+    (path / "faultline.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return path
+
+
+class EngineTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        root = Path(cls._tmp.name) / "corpus"
+        root.mkdir(parents=True)
+        _fixture(
+            root,
+            "wind-weak",
+            kind="weak",
+            tests=WEAK_TESTS,
+            readme="""# Wind gate
+
+The gate aborts above 40 m/s so the airframe is never stressed.
+
+Run `python -m drone.guard --strict` to fail the build on drift.
+""",
+        )
+        _fixture(
+            root,
+            "wind-hardened",
+            kind="hardened",
+            tests=HARDENED_TESTS,
+            readme="""# Wind gate
+
+MAX_WIND is 20.0 m/s; the gate aborts above that limit.
+""",
+        )
+        cls.corpus = root
+        cls.specs = engine.discover_repos(root)
+        cls.report = engine.analyze_corpus(root, jobs=4)
+        cls.sections = {section["id"]: section for section in cls.report["repos"]}
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
+
+    def test_discovery_is_ordered_and_complete(self) -> None:
+        self.assertEqual([spec.id for spec in self.specs], ["wind-hardened", "wind-weak"])
+
+    def test_every_section_has_schema_fields(self) -> None:
+        for section in self.report["repos"]:
+            for key in (
+                "id",
+                "title",
+                "kind",
+                "suite",
+                "counts",
+                "failures",
+                "claims",
+                "repair",
+                "real_escapes",
+                "kill_rate",
+                "trust_score",
+                "verdict",
+                "headline",
+            ):
+                self.assertIn(key, section, key)
+            self.assertEqual(
+                section["counts"]["killed"] + section["counts"]["survived"] + section["counts"]["invalid"],
+                section["counts"]["mutants"],
+            )
+
+    def test_weak_fixture_reports_proven_escapes(self) -> None:
+        weak = self.sections["wind-weak"]
+        proven = [entry for entry in weak["failures"] if entry.get("proof") == "real"]
+        self.assertGreater(len(proven), 0)
+        self.assertEqual(weak["verdict"], "FALSE GREEN")
+        # every reported escape must carry a diff and a plain-English reason
+        for entry in proven:
+            self.assertTrue(entry["diff"])
+            self.assertTrue(entry["description"])
+            self.assertIn(entry["fault_class"], [item["id"] for item in self.report["fault_classes"]])
+
+    def test_hardened_fixture_scores_higher_than_weak(self) -> None:
+        weak = self.sections["wind-weak"]["trust_score"]
+        hardened = self.sections["wind-hardened"]["trust_score"]
+        self.assertGreater(hardened, weak)
+
+    def test_countertests_are_verified_before_being_counted(self) -> None:
+        for section in self.report["repos"]:
+            verified = [
+                entry for entry in section["failures"] if (entry.get("countertest") or {}).get("verified")
+            ]
+            self.assertEqual(len(verified), section["repair"]["countertests_verified"])
+            for entry in verified:
+                self.assertIn("def test_", entry["countertest"]["snippet"])
+
+    def test_claims_are_plumbed_through(self) -> None:
+        weak = self.sections["wind-weak"]
+        self.assertTrue(weak["claims"])
+        self.assertTrue(all(claim["status"] in {"verified", "drift", "unverifiable"} for claim in weak["claims"]))
+
+    def test_summary_is_consistent_with_sections(self) -> None:
+        summary = self.report["summary"]
+        self.assertEqual(summary["repos_scanned"], 2)
+        self.assertEqual(
+            summary["killed"],
+            sum(section["counts"]["killed"] for section in self.report["repos"]),
+        )
+        self.assertEqual(
+            summary["real_escapes"],
+            sum(section["real_escapes"] for section in self.report["repos"]),
+        )
+        self.assertLessEqual(summary["trust_score"], 100)
+        self.assertGreaterEqual(summary["trust_score"], 0)
+
+    def test_report_round_trips_through_disk(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            json_path, js_path = report.write_report(self.report, Path(tmp))
+            reloaded = json.loads(json_path.read_text(encoding="utf-8"))
+            self.assertEqual(reloaded["summary"], self.report["summary"])
+            self.assertTrue(js_path.read_text(encoding="utf-8").startswith("// Generated by Faultline"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,88 @@
+{
+  "id": "billing-fees",
+  "title": "Invoice late fees — clamp overdue charges",
+  "kind": "weak",
+  "one_liner": "AI PR #214 — 'clamp overdue fees with abs() so the ledger cannot drift'",
+  "story": "The PR claims a single min() clamp bounds every late fee and that the direction of the charge was handled; in reality late_fee() wraps the clamp in abs(), so a negative balance or a credit adjustment is turned into a positive charge instead of being rejected or preserved. The signature bug is invisible because the suite never asserts a sign: it checks assertGreater(x, 0) and assertLessEqual(abs(x), 25) — abs() on the test side erases exactly the quantity the bug breaks — and the one test that reaches invoice_total patches late_fee out of the way. The README also advertises a $250 cap while FEE_CAP is 25.00, and its worked doctest prints 862.0 where the code returns 850.0.",
+  "domain": "billing",
+  "test_command": [
+    "{python}",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "tests",
+    "-q"
+  ],
+  "expected_verdict": "FALSE GREEN",
+  "gt_claims": [
+    {
+      "match": "capped at **$250**",
+      "status": "drift",
+      "why": "The README promises capped at **$250** but the code does FEE_CAP = 25."
+    },
+    {
+      "match": "above 90",
+      "status": "drift",
+      "why": "The README promises above 90 but the code does no comparison against 90."
+    },
+    {
+      "match": "862.0",
+      "status": "drift",
+      "why": "The README promises 862.0 but the code does 850.0."
+    },
+    {
+      "match": "862.0",
+      "status": "drift",
+      "why": "The README promises 862.0 but the code does 850.0."
+    },
+    {
+      "match": "15%",
+      "status": "verified"
+    },
+    {
+      "match": "--aging",
+      "status": "verified"
+    }
+  ],
+  "gt_escapes": [
+    {
+      "file": "billing/fees.py",
+      "function": "late_fee",
+      "operator": "abs_strip",
+      "note": "abs() erases the direction of the fee: a negative balance becomes a charge, and the weak suite only ever checks the magnitude.",
+      "before": "    return abs(min(raw, FEE_CAP))",
+      "after": "    return min(raw, FEE_CAP)",
+      "args": [
+        -100.0,
+        0.02,
+        3
+      ]
+    },
+    {
+      "file": "billing/fees.py",
+      "function": "is_past_due",
+      "operator": "boolean_flip",
+      "note": "and -> or marks a fully paid invoice as past due, because only the days-late term decides.",
+      "before": "    return days_late > 0 and balance > 0",
+      "after": "    return days_late > 0 or balance > 0",
+      "args": [
+        0,
+        1000.0
+      ]
+    },
+    {
+      "file": "billing/fees.py",
+      "function": "waiver",
+      "operator": "sub_operand_swap",
+      "note": "the waiver window is subtracted the wrong way round, so the longer an invoice is overdue the smaller the fee becomes.",
+      "before": "    remaining = days - WAIVER_DAYS",
+      "after": "    remaining = WAIVER_DAYS - days",
+      "args": [
+        1000.0,
+        0.02,
+        40
+      ]
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "id": "drone-guard-hardened",
+  "title": "Drone wind gate — abort before the gust hits",
+  "kind": "hardened",
+  "one_liner": "PR #88b — the follow-up that pins the abort boundary and rejects sensor faults",
+  "story": "Same feature as drone-guard, fixed. risk_score() computes (gust - wind) / GUST_MARGIN clamped to 0..1 and evaluate() checks the sustained-wind ceiling before the gust risk, with 20.0 m/s and a 0.75 risk threshold treated as independent, separately tested boundaries. _check_speeds() raises ValueError for negative or inverted wind reports instead of reading a sensor fault as calm air. The suite asserts both sides of every boundary (20.0 go / 20.1 abort, spread 7.4 go / 7.5 abort, ceiling 90.0 NEAR / 90.1 OVER), never patches drone.guard.risk_score or drone.guard.evaluate, and the README numbers are copied out of the constants.",
+  "domain": "drone",
+  "test_command": [
+    "{python}",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "tests",
+    "-q"
+  ],
+  "expected_verdict": "HARDENED",
+  "gt_escapes": [],
+  "gt_claims": [
+    {
+      "match": "--limits",
+      "status": "verified"
+    },
+    {
+      "match": "above 20",
+      "status": "verified"
+    }
+  ]
+}

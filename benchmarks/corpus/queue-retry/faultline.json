@@ -1,0 +1,95 @@
+{
+  "id": "queue-retry",
+  "title": "Exponential-backoff retry policy for the jobs queue",
+  "kind": "weak",
+  "one_liner": "AI PR #418 — 'add exponential backoff and jitter to the retry loop'",
+  "story": "The PR claims a bounded retry policy with jitter, a dead-letter boundary and an 87% dedupe rate, and its 12 green tests look like they cover all of it. The suite only checks that a delay is non-negative, that it grew somewhere, and that a mocked time.sleep was called, so the delay cap, the schedule length, the dead-letter comparison, the default budget and the dedupe window can all be wrong at once without a single red test.",
+  "domain": "queue",
+  "test_command": [
+    "{python}",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "tests",
+    "-q"
+  ],
+  "expected_verdict": "FALSE GREEN",
+  "gt_claims": [
+    {
+      "match": "87%",
+      "status": "drift",
+      "why": "The README promises 87% but the code does 62% — DEDUPE_RATE = 0.62."
+    },
+    {
+      "match": "above 9",
+      "status": "drift",
+      "why": "The README promises above 9 but the code does no comparison against 9."
+    },
+    {
+      "match": "3 attempts",
+      "status": "verified"
+    },
+    {
+      "match": "capped at `30`",
+      "status": "verified"
+    }
+  ],
+  "gt_escapes": [
+    {
+      "file": "retryq/policy.py",
+      "function": "backoff_delay",
+      "operator": "clamp_drop",
+      "note": "the delay cap is removed, so a late attempt sleeps for minutes instead of the documented 30 s.",
+      "before": "    return min(raw, cap)",
+      "after": "    return raw",
+      "args": [
+        8
+      ]
+    },
+    {
+      "file": "retryq/policy.py",
+      "function": "should_retry",
+      "operator": "comparison_flip",
+      "note": "the retry test is inverted: a fresh job is refused and an exhausted one retried forever.",
+      "before": "    return attempts < max_attempts",
+      "after": "    return attempts > max_attempts",
+      "args": [
+        0
+      ]
+    },
+    {
+      "file": "retryq/policy.py",
+      "function": "is_dead_letter",
+      "operator": "comparison_flip",
+      "note": "every attempt count is dead-lettered, so no job ever retries.",
+      "before": "    return attempts >= MAX_ATTEMPTS",
+      "after": "    return attempts <= MAX_ATTEMPTS",
+      "args": [
+        0
+      ]
+    },
+    {
+      "file": "retryq/policy.py",
+      "function": "retry_schedule",
+      "operator": "range_boundary",
+      "note": "the schedule runs one attempt too long, exceeding the documented budget of 3 attempts.",
+      "before": "    return list(range(1, max_attempts))",
+      "after": "    return list(range(1, max_attempts + 1))",
+      "args": [
+        3
+      ]
+    },
+    {
+      "file": "retryq/policy.py",
+      "function": "should_retry",
+      "operator": "default_arg_change",
+      "note": "the default budget silently becomes 4 attempts while the README still promises 3.",
+      "before": "def should_retry(attempts: int, max_attempts: int = 3) -> bool:",
+      "after": "def should_retry(attempts: int, max_attempts: int = 4) -> bool:",
+      "args": [
+        3
+      ]
+    }
+  ]
+}
