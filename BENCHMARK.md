@@ -146,9 +146,10 @@ What this run actually showed, including the unflattering parts:
   Most public Python code puts its logic behind classes, `*args`, or factories that the probe
   grid cannot construct, so Faultline declines to call the survivor a bug. That is the honest
   outcome, and it is why the score is a lower bound on the risk rather than an upper bound.
-- **`max_total` caps the run at 60 mutants per repo**, so these numbers describe the first 60
-  editable sites, not the whole project. A real CI integration would scope by diff (see the
-  roadmap) rather than by file order.
+- **`max_total` caps a whole-repo run at 60 mutants per repo**, so these numbers describe the
+  first 60 editable sites, not the whole project. For a review, use `scan --base` instead: it
+  scopes to the PR's changed lines rather than to file order, and the diff-scope section below
+  measures that.
 - **Trust 0 on two repositories is not a claim that they are badly tested.** Itsdangerous and
   requests both have good suites; the score collapses because 54 of 60 mutants were unprovable
   and the score only counts what it could prove. Treating "could not prove" as "missed" would be

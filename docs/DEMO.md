@@ -12,10 +12,9 @@ Recording setup:
 - Run `./eval.sh --fast` once before recording so `ui/report.js` is fresh.
 - Nothing on screen should show a home directory, tokens or notifications.
 
-Beats marked **[needs F#]** depend on a fix in `docs/REVIEW.md`. If the fix has not landed, use
-the fallback line given in that beat. Every number below was measured on `main` 2d1c0dd with
-`python3 -m faultline scan …` and `./eval.sh --fast` on 2026-12-07; re-check them after any engine
-change and update the script before recording.
+Every number below was measured on the commit being recorded with `python3 -m faultline scan …`
+and `./eval.sh --fast`; re-check them after any engine change and update the script before
+recording. The `scope :` line in beat 0:40 comes from a diff-scoped run (`--base`).
 
 ---
 

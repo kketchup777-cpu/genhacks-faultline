@@ -31,7 +31,8 @@ def fault_class_legend() -> list[dict]:
 
     `mock_bypass` is deliberately not a column: patching a function out is a property of the
     test, not a kind of edit, so it is shown as a MOCKED badge on the row and an outline on the
-    cells it affects. See docs/REVIEW.md item 9.
+    cells it affects. A column would take the operator's own fault class away from it — a dropped
+    `abs()` is a sign flip whether or not a test mocks the function out.
     """
     return [
         {

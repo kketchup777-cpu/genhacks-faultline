@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Field runs on real public repositories (docs/REVIEW.md F8).
+# Field runs on real public repositories.
 #
 # Faultline's own benchmark is seven fixtures written for the occasion, so it says nothing
 # about code the entrants did not write. This script clones a few small, well-tested public

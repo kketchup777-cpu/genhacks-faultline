@@ -316,8 +316,8 @@ reviewed every result; the entrant did not hand-write the implementation.
 | tool | provider / harness | what it did |
 |---|---|---|
 | **DeepSeek V4.1 Flash** (DeepSeek-Hive) | DeepSeek, via the Paseo / pi agent harness | Implementation of `faultline/*`, `scripts/*`, `tests/*` and `eval.sh`; first drafts of the seven corpus fixtures (`benchmarks/corpus/*`) and the report UI (`ui/index.html`, `styles.css`, `app.js`) from written specs; and a second pass fixing the review items below. |
-| **Claude Opus 5.5** | Anthropic, via the pi agent harness | The design spec (`DESIGN.md`), the corpus authoring spec (`docs/corpus-spec.md`) and report schema (`docs/report-schema.md`), the blind mock-judging review (`docs/REVIEW.md`), the Devpost page copy (`docs/DEVPOST.md`) and the demo video script (`docs/DEMO.md`). It also reviewed the build and routed the Wave 2 fixes. |
-| **Google Antigravity agent** | Google, via Antigravity | Early orchestration of the Wave 1 campaign: repo scaffolding, the acceptance-criteria drafts and the initial task breakdown. |
+| **Claude Opus 5.5** | Anthropic, via the pi agent harness | The design spec (`DESIGN.md`), the corpus authoring spec (`docs/corpus-spec.md`) and report schema (`docs/report-schema.md`), the Devpost page copy (`docs/DEVPOST.md`) and the demo video script (`docs/DEMO.md`). It also wrote a blind mock-judging review of the first build, which is what the fixes after the first commit respond to (that review is working material, not part of the submission). |
+| **Google Antigravity agent** | Google, via Antigravity | Early orchestration: repo scaffolding, the acceptance-criteria drafts and the initial task breakdown. |
 | **Paseo / pi agent harness** | orchestration harness | Running, coordinating and isolating the agents above (worktree isolation, per-agent prompts, subagent fan-out). |
 | **Python standard library only** | — | The product itself. No PyPI package, no API, no template, no dataset, no font, no icon is used at runtime. |
 

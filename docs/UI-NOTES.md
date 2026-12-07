@@ -1,5 +1,9 @@
 # Faultline report UI — notes
 
+> Development notes for the static report. The internal build contracts and the mock-judging
+> review that shaped this UI are working material and are kept outside the submitted repository;
+> the report schema (`docs/report-schema.md`) is the public contract the UI is written against.
+
 Static, single page, no build step, no dependencies, no network calls.
 `ui/index.html` + `ui/styles.css` + `ui/app.js`, opened from disk or served over http.
 
@@ -134,7 +138,7 @@ The "escaped" figure under each row label is `survived / all mutants in that row
 - The demo report's numbers are internally consistent: 23 injected bugs (8 killed, 15
   survived, 1 of those an equivalent mutant, 2 invalid), 12 claims (6 verified, 5 drifted,
   1 unverifiable). Every total is recomputed from the repo rows by `check_fixture.py`, and
-  each `trust_score` was derived with the formula in `docs/internal-contracts.md`.
+  each `trust_score` was derived with the formula published in `README.md`.
 
 ## Regenerating the sample
 

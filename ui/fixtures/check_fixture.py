@@ -363,11 +363,11 @@ def check_documented_paths(report: dict) -> None:
             metrics_checked[f"documented {path}"] = 1
 
 
-TRUST_FORMULA_NOTE = "docs/internal-contracts.md"
+TRUST_FORMULA_NOTE = "README.md"
 
 
 def expected_trust(real, considered, mock_shadowed, mutants, drift, claims, red=False):
-    """The trust score documented in docs/internal-contracts.md, recomputed by hand."""
+    """The trust score documented in README.md, recomputed by hand."""
     score = 100
     score -= 70 * real / max(1, considered)
     score -= 10 * mock_shadowed / max(1, mutants)

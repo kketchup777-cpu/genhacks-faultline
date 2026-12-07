@@ -5,7 +5,7 @@ Scores a Faultline report against the hand-written ground truth that ships with 
 and prints a deterministic table. Ground truth is a human judgement recorded *before* the
 tool ran, so this script is a test of the tool, not a description of it.
 
-Matching rule (see docs/internal-contracts.md):
+Matching rule:
 
     same fixture, same file, and (gt function == "*" or matches), and (gt operator == "*" or matches)
 

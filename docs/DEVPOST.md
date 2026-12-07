@@ -132,13 +132,11 @@ someone will actually read it.
 
 ## What's next for Faultline
 
-- Diff mode: break only the lines a PR changed (`--base main`), so it runs as a CI check on
-  each pull request.
-- A GitHub Action that posts the Trust Score and the top escapes as a PR comment.
-- Probing class methods and async functions, which are currently "needs review".
+- A GitHub Action that posts the Trust Score and the top escapes as a PR comment (a
+  copy-paste workflow that gates on `--base` + `--fail-under` already ships in `examples/`).
+- Probing async functions and object-heavy methods, which still land in "needs review".
 - JavaScript/TypeScript support.
-- Field runs on public open-source repositories with pinned commits, published with the misses
-  as well as the hits.
+- Reading a deleted guard as a finding: today only the *new* side of a diff can be mutated.
 
 >> Edit this list to drop anything that ships before the deadline and move it into "What it does".
 
@@ -166,9 +164,9 @@ about checking agent output — the disclosure should survive the same scrutiny 
 
 | tool | provider / harness | what it did |
 |---|---|---|
-| DeepSeek V4.1 Flash (DeepSeek-Hive) | DeepSeek, via the Paseo / pi agent harness | Implementation of `faultline/*`, `scripts/*`, `tests/*`, `eval.sh`; first drafts of the seven benchmark fixtures and the report UI from written specs; and the Wave 2 fixes from the review below |
-| Claude Opus 5.5 | Anthropic, via the pi agent harness | Design spec (`DESIGN.md`), the corpus authoring spec and report schema, the blind mock-judging review (`docs/REVIEW.md`), this project page and the demo video script |
-| Google Antigravity agent | Google, via Antigravity | Early Wave 1 orchestration: repo scaffolding, initial task breakdown and acceptance-criteria drafts |
+| DeepSeek V4.1 Flash (DeepSeek-Hive) | DeepSeek, via the Paseo / pi agent harness | Implementation of `faultline/*`, `scripts/*`, `tests/*`, `eval.sh`; first drafts of the seven benchmark fixtures and the report UI from written specs; and the later fixes |
+| Claude Opus 5.5 | Anthropic, via the pi agent harness | Design spec (`DESIGN.md`), the corpus authoring spec and report schema, this project page and the demo video script; also an internal mock-judging review of the first build |
+| Google Antigravity agent | Google, via Antigravity | Early orchestration: repo scaffolding, initial task breakdown and acceptance-criteria drafts |
 | Paseo and pi | agent orchestration harness | Running, coordinating and isolating the agents above (worktree isolation, per-agent prompts, subagent fan-out) |
 | Playwright with Google Chrome | Microsoft / Google | Screenshots and click-through checks of the UI during review (not part of the product) |
 

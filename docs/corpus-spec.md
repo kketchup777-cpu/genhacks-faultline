@@ -1,6 +1,7 @@
 # Corpus authoring spec (`benchmarks/corpus/*`)
 
-Read `docs/internal-contracts.md` first. This file is the checklist a fixture must satisfy.
+This is the checklist a fixture must satisfy. `docs/report-schema.md` documents the report the
+tool emits; the fixture manifest below is the only other input format.
 
 ## Goal of the corpus
 
@@ -33,7 +34,7 @@ benchmarks/corpus/<slug>/
   tests/__init__.py        # required for unittest discover
 ```
 
-`faultline.json` keys (see internal-contracts for the schema): `id`, `title`, `kind`,
+`faultline.json` keys: `id`, `title`, `kind`,
 `one_liner`, `story`, `domain`, `test_command`, `expected_verdict`, `gt_escapes`,
 `gt_claims`. Use `"test_command": ["{python}", "-m", "unittest", "discover", "-s", "tests", "-q"]`.
 
