@@ -116,9 +116,13 @@ The whole gate is under 30 s on an M-series laptop, which is what makes it usabl
 ## What the numbers do not say
 
 - **Recall is measured against 18 labelled bugs, not against every bug.** A test suite can miss
-  things none of the 15 operators express (a wrong SQL join, a race, a bad cache key).
+  things none of the 16 operators express (a wrong SQL join, a race, a bad cache key). The
+  operator count is read from the tool by `scripts/check_doc_numbers.py`, so this line cannot
+  drift again.
 - **`equivalent` is a sampling verdict.** It means "identical on every audit probe", not
   "provably identical".
-- **The corpus is mine.** It was written to exercise the tool, so the fixtures are cleaner than
-  a real PR. `docs/corpus-spec.md` documents how they were built; the hardened fixtures were
-  written after the weak ones, which is a bias in favour of the demo.
+- **The corpus was written by an AI agent to exercise the tool**, not sampled from real PRs. The
+  fixtures are therefore cleaner and more self-contained than a real PR, and each one was designed
+  to contain a bug of a known kind. `docs/corpus-spec.md` documents how they were built; the
+  hardened fixtures were written after the weak ones, which is a bias in favour of the demo. The
+  "field runs" section below is the counterweight.

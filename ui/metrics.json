@@ -69,7 +69,7 @@
     "separated": true
   },
   "audited_findings": 27,
-  "runtime_seconds": 12.14,
+  "runtime_seconds": 12.34,
   "kill_rate": 0.7587,
   "projected_kill_rate": 0.8161
 }

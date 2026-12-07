@@ -217,32 +217,38 @@ Per the GenHacks rules, everything used to build this is listed here.
 network calls, no telemetry, no external binaries. The UI is hand-written HTML/CSS/JS with no
 framework, no bundler and no external fonts.
 
-**AI tools used, honestly.** This is a coding-agent project about coding-agent output, so the
-disclosure matters more than usual:
+**AI tools used to build it — the full list.** Faultline is a coding-agent project about
+coding-agent output, so this disclosure is the one a judge should read first. Every line of code,
+every fixture, every ground-truth label, every script and the entire UI in this repository was
+written by AI coding agents under the entrant's direction. The entrant chose the competition,
+chose and approved the idea, wrote the acceptance criteria, directed each agent's work and
+reviewed every result; the entrant did not hand-write the implementation.
 
-- **DeepSeek-Hive (`deepseek-v4.1-flash`) via the Paseo harness** wrote the first draft of the
-  seven corpus fixtures (`benchmarks/corpus/*`) and the report UI (`ui/index.html`,
-  `styles.css`, `app.js`) from two written specs I authored first: `docs/corpus-spec.md` and
-  `docs/report-schema.md`. It was also given the fixture *designs* (which bug each PR should
-  ship) rather than being asked to invent the benchmark. I then edited the fixtures and rewrote
-  the ground-truth labels myself.
-- **The engine is mine, written in pair-programming with the same agent**: `faultline/mutator.py`,
-  `runner.py`, `oracle.py`, `countertest.py`, `claim_drift.py`, `engine.py`, `report.py`,
-  `cli.py` and every script in `scripts/`. Design decisions in the README (proving a survivor
-  before reporting it, executing a counter-test on both sides, refusing to count unprovable
-  mutants) came out of debugging this code, not from a model's suggestion.
-- **Two things in this repo exist because the agent was wrong.** The independent audits in
-  `scripts/verify_findings.py` and `scripts/verify_gt_escapes.py` were written after an agent-built
-  version of the tool reported 37 escapes of which the audit could only confirm 32 — and after
-  two hand-written ground-truth labels turned out to be catchable by the fixtures they claimed
-  were blind. Both are documented in `BENCHMARK.md` rather than quietly fixed.
-- **No LLM is called at runtime.** Faultline's counter-tests are derived from observed behaviour
-  and executed twice before they are shown; no text in the report is model-generated. The whole
-  tool runs offline with an empty dependency list.
-- No other AI coding assistants (Copilot, Claude Code, Cursor) were used on this repository.
+| tool | provider / harness | what it did |
+|---|---|---|
+| **DeepSeek V4.1 Flash** (DeepSeek-Hive) | DeepSeek, via the Paseo / pi agent harness | Implementation of `faultline/*`, `scripts/*`, `tests/*` and `eval.sh`; first drafts of the seven corpus fixtures (`benchmarks/corpus/*`) and the report UI (`ui/index.html`, `styles.css`, `app.js`) from written specs; and a second pass fixing the review items below. |
+| **Claude Opus 5.5** | Anthropic, via the pi agent harness | The design spec (`DESIGN.md`), the corpus authoring spec (`docs/corpus-spec.md`) and report schema (`docs/report-schema.md`), the blind mock-judging review (`docs/REVIEW.md`), the Devpost page copy (`docs/DEVPOST.md`) and the demo video script (`docs/DEMO.md`). It also reviewed the build and routed the Wave 2 fixes. |
+| **Google Antigravity agent** | Google, via Antigravity | Early orchestration of the Wave 1 campaign: repo scaffolding, the acceptance-criteria drafts and the initial task breakdown. |
+| **Paseo / pi agent harness** | orchestration harness | Running, coordinating and isolating the agents above (worktree isolation, per-agent prompts, subagent fan-out). |
+| **Python standard library only** | — | The product itself. No PyPI package, no API, no template, no dataset, no font, no icon is used at runtime. |
 
-**Other third-party components:** none beyond the Python standard library. No APIs, no
-templates, no datasets, no fonts, no icons (the one logo is inline SVG I wrote).
+No GPT-6.2 "Astra" model was used on this project. No GitHub Copilot, Cursor or ChatGPT session
+was used either. Nothing in the tool calls a language model at runtime.
+
+**What that means for the claims in this README, honestly.** Several parts of this project are
+only trustworthy because the agents were checked rather than believed:
+
+- The independent audits in `scripts/verify_findings.py` and `scripts/verify_gt_escapes.py` exist
+  because an agent-written first version reported 37 escapes of which the audit could confirm only
+  32, and because two agent-written ground-truth labels described bugs the fixtures' own tests
+  could actually catch. Both mistakes are written up in `BENCHMARK.md` rather than quietly fixed.
+- Several unit tests exist specifically to pin down bugs the agents shipped and later lost:
+  the oracle's probe budget, the equivalent-mutant rules, a UTF-8 source-splicing bug, and the
+  rejection of "identical `TypeError` on every probe" as evidence of equivalence.
+- The trust score, every metric and every doc number is now produced by a script and cross-checked
+  by `scripts/check_doc_numbers.py` in `./eval.sh`, so a stale sentence fails the build instead of
+  reaching a judge.
+- The logo is an inline SVG generated by an agent, not drawn by the entrant.
 
 **No prior-work reuse:** this repository was created for GenHacks inside the submission window;
 no Fall 2026 hackathon code was carried over.

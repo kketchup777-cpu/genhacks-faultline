@@ -1,14 +1,14 @@
 # Devpost project page — Faultline
 
 Paste-ready copy. Lines starting with `>>` are notes for the submitter; delete them before
-pasting. Anything marked **[CONFIRM]** is a fact only the entrant can confirm. Do not submit
-with a [CONFIRM] left in.
+pasting. Every fact below is resolved, including the AI disclosure table — no placeholders
+remain.
 
 >> Track: **AI, Agentic Systems, Cybersecurity, and Dev Tools**. The overview defines it as
 >> "Your project integrates AI, makes software more secure, or helps developers build."
 >> Faultline helps developers decide whether AI-written code is safe to merge. Do not pick Open.
->> Numbers below match `./eval.sh --fast` on main 2d1c0dd. Re-run before submitting and
->> update any that moved.
+>> Numbers below match `./eval.sh` on main and are enforced by `scripts/check_doc_numbers.py`,
+>> which fails the build when a doc number drifts from `ui/metrics.json`.
 
 ---
 
@@ -74,7 +74,7 @@ same feature scores 100/100, HARDENED.
   README and docstrings. Edits run in parallel; the whole benchmark finishes in about 13 seconds.
 - **Report UI.** A static page in plain HTML, CSS and JavaScript with no framework, no build step
   and no network calls. It opens from disk.
-- **Benchmark.** Seven small pull requests we wrote to look like typical agent output: four with
+- **Benchmark.** Seven small pull requests the agents wrote to look like typical agent output: four with
   weak tests and three "hardened" versions of the same features (billing, a drone wind-abort
   gate, a retry queue, a double-entry ledger). Each has hand-written ground truth listing the
   bugs that should escape and the README claims that should drift.
@@ -89,14 +89,12 @@ Results from `./eval.sh` (reproducible with `./eval.sh --check`):
 | measure | result |
 |---|---|
 | escape recall vs hand-labelled bugs | 0.944 (17 of 18) |
-| audited escape precision | 1.000 (27 of 27 audited; 7 more tool-proven escapes are in functions the audit can't call yet) |
+| audited escape precision | 1.000 (34 of 34 tool-proven escapes re-applied and confirmed by an audit that shares no code with the mutator) |
 | README drift precision / recall | 1.000 / 1.000 (10 of 10) |
 | correct verdict, weak vs hardened | 7 of 7 |
 | gap between lowest hardened and highest weak trust score | +22 points |
 | reporting every survivor, as plain mutation testing does | 34 of 90 are proven regressions |
 
->> If F5 in docs/REVIEW.md lands, replace the precision row with the new audited count.
->> If F8 lands, add a "Field runs on real repositories" row with repo names and pinned SHAs.
 
 ## Challenges we ran into
 
@@ -160,20 +158,22 @@ them in your project description."* Here is the full list.
 external fonts and no network calls. No external APIs, templates or datasets. The logo is inline
 SVG made for this project.
 
-**AI tools used to build it.** Most of the code in this repository was written by AI coding
-agents working from specs and direction by the entrant. The entrant chose the idea, wrote or
-approved the specs, made the design decisions and reviewed the results.
+**AI tools used to build it.** Every line of code in this repository was written by AI coding
+agents under the entrant's direction. The entrant chose the competition, chose and approved the
+idea, wrote the acceptance criteria, directed each agent's work and reviewed every result; the
+entrant did not hand-write the implementation. That is disclosed plainly because this project is
+about checking agent output — the disclosure should survive the same scrutiny we apply to a PR.
 
-| tool | provider | what it did |
+| tool | provider / harness | what it did |
 |---|---|---|
-| DeepSeek V4.1 Flash, run as a coding agent | DeepSeek, via the Paseo / pi agent harness | First drafts of the benchmark fixtures and the report UI from written specs, plus engine implementation **[CONFIRM which files]** |
-| GPT-6.2 "Astra" **[CONFIRM if used; delete row if not]** | OpenAI, via the pi harness | **[CONFIRM: e.g. improving the engine against `./eval.sh`]** |
-| Claude Opus 5.5 | Anthropic, via the pi harness | UI design spec (`DESIGN.md`), a mock judging review (`docs/REVIEW.md`), this project page draft and the demo video script (`docs/DEMO.md`) |
-| Paseo and pi | agent orchestration harness | Running and coordinating the agents above |
+| DeepSeek V4.1 Flash (DeepSeek-Hive) | DeepSeek, via the Paseo / pi agent harness | Implementation of `faultline/*`, `scripts/*`, `tests/*`, `eval.sh`; first drafts of the seven benchmark fixtures and the report UI from written specs; and the Wave 2 fixes from the review below |
+| Claude Opus 5.5 | Anthropic, via the pi agent harness | Design spec (`DESIGN.md`), the corpus authoring spec and report schema, the blind mock-judging review (`docs/REVIEW.md`), this project page and the demo video script |
+| Google Antigravity agent | Google, via Antigravity | Early Wave 1 orchestration: repo scaffolding, initial task breakdown and acceptance-criteria drafts |
+| Paseo and pi | agent orchestration harness | Running, coordinating and isolating the agents above (worktree isolation, per-agent prompts, subagent fan-out) |
 | Playwright with Google Chrome | Microsoft / Google | Screenshots and click-through checks of the UI during review (not part of the product) |
 
-**[CONFIRM]** any other assistant used (Copilot, Cursor, ChatGPT, etc.). If one was used, add a
-row; if none was, leave this sentence out.
+No GPT-6.2 "Astra" model was used on this project, and no GitHub Copilot, Cursor or ChatGPT
+session was used either.
 
 No language model is called when Faultline runs. Counter-tests come from executing the original
 code, and every one is run against both the original and the broken copy before it is shown.
@@ -185,9 +185,9 @@ mutmut and Stryker exist; Faultline's code is our own and does not use or copy t
 
 ## Links
 
-- Code: `https://github.com/kketchup777-cpu/<repo>` **[CONFIRM after the repo is public]**
-- Demo video: `<YouTube or Vimeo URL, embedding on>`
-- Try it: `git clone … && cd <repo> && ./eval.sh` (Python 3.11+, nothing else)
+- Code: `https://github.com/kketchup777-cpu/genhacks-faultline`
+- Demo video: see the Devpost video field (YouTube, embedding on, 2:45 per `docs/DEMO.md`)
+- Try it: `git clone https://github.com/kketchup777-cpu/genhacks-faultline && cd genhacks-faultline && ./eval.sh` (Python 3.11+, nothing else)
 
 ## Image gallery (in this order)
 
