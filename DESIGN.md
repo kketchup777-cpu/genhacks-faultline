@@ -51,9 +51,10 @@ Rules:
 ## The 10-second read (top of page)
 
 ```
-       38 / 100   F              FALSE GREEN
-       9 of 18 injected regressions slipped past a fully green suite
-       the suite exits 0 · 2 README claims disagree with the code · 41.2 s
+       60 / 100   D              FALSE GREEN
+       13 of 36 injected bugs slipped past a fully green suite
+       the suite exits 0 · 2 README claims disagree with the code · 1.0 s
+  (sample from benchmarks/corpus/drone-guard; every number here is real)
 ```
 
 Order is deliberate: the number, then the verdict in words, then the count that produced it,

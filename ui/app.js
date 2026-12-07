@@ -1457,60 +1457,113 @@
     var host = clear(byId("bench"));
     section.hidden = false;
 
-    var defs = [
-      ["escape_precision", "Escape precision", "Of the escaped bugs Faultline reported, the share that a human had labelled as real bugs. Rejects noise."],
-      ["escape_recall", "Escape recall", "Of the real bugs a human had labelled, the share that Faultline's escaped bugs covered. Rejects blind spots."],
-      ["repo_verdict_precision", "Verdict precision", "Of the repos Faultline called FALSE GREEN or HARDENED, the share whose verdict matched the human label."],
-      ["repo_verdict_recall", "Verdict recall", "Of the repos a human labelled, the share Faultline assigned the correct verdict."],
-      ["claim_drift_precision", "Claim precision", "Of the README claims Faultline flagged as drifted, the share a human agreed were wrong."],
-      ["claim_drift_recall", "Claim recall", "Of the claims a human knew to be wrong, the share Faultline flagged."],
-      ["runtime_seconds", "Runtime", "Wall-clock seconds for the whole corpus run, including mutation, oracle probes and counter-tests."]
-    ];
+    // Whatever the report publishes as `metrics.metrics` is what gets rendered, in that order.
+    // The definitions come from the report too (scripts/merge_metrics.py), so the UI cannot
+    // describe a metric differently from the script that computed it.
+    var keys =
+      Array.isArray(metrics.metrics) && metrics.metrics.length
+        ? metrics.metrics
+        : Object.keys(metrics).filter(function (key) {
+            return /^(escape_|claim_|verdict_|runtime_)/.test(key);
+          });
+
+    var LABELS = {
+      escape_precision: "Escape precision",
+      escape_recall: "Escape recall",
+      claim_drift_precision: "Claim precision",
+      claim_drift_recall: "Claim recall",
+      verdict_accuracy: "Verdict accuracy",
+      runtime_seconds: "Runtime"
+    };
+
+    // The pair a non-expert reads first: the same feature, badly tested and well tested.
+    var corpus = metrics.corpus || {};
+    if (corpus.weak && corpus.hardened) {
+      var pair = h("div", { class: "bench__pair" });
+      [
+        ["worst benchmark PR", corpus.weak],
+        ["best hardened PR", corpus.hardened]
+      ].forEach(function (entry, index) {
+        if (index === 1) pair.appendChild(h("span", { class: "bench__pair-vs", "aria-hidden": "true", text: "↔" }));
+        pair.appendChild(
+          h(
+            "div",
+            { class: "bench__pair-card bench__pair-card--" + (index === 0 ? "weak" : "hardened") },
+            h("p", { class: "bench__pair-kicker", text: entry[0] }),
+            h("p", { class: "bench__pair-score num" }, String(entry[1].trust_score || 0)),
+            h("p", { class: "bench__pair-verdict", text: entry[1].verdict || "" }),
+            h("p", { class: "bench__pair-title", text: entry[1].title || entry[1].id || "" })
+          )
+        );
+      });
+      if (typeof corpus.gap === "number") {
+        pair.appendChild(
+          h("span", {
+            class: "bench__gap",
+            text: "every hardened fixture scores " + corpus.gap + " points above every weak one"
+          })
+        );
+      }
+      host.appendChild(
+        h(
+          "div",
+          { class: "bench__head" },
+          h("p", { class: "eyebrow", text: "Across " + (report.repos || []).length + " benchmark PRs" }),
+          h("p", {
+            class: "bench__note",
+            text: "The same feature, twice: once with tests that only look thorough, once with tests that pin the behaviour. Accuracy below is measured against bugs written by hand before the tool ran."
+          })
+        )
+      );
+      host.appendChild(pair);
+    }
 
     var grid = h("div", { class: "bench__grid" });
     var shown = 0;
 
-    defs.forEach(function (def) {
-      var key = def[0];
+    keys.forEach(function (key) {
       var value = metrics[key];
       if (value === undefined || value === null) return;
       var numeric = num(value, null);
       if (numeric === null) return;
       shown++;
       var isRuntime = key === "runtime_seconds";
+      var definition = (metrics.definitions && metrics.definitions[key]) || "";
+      var label = LABELS[key] || key.replace(/_/g, " ");
       var btn = h("button", {
         type: "button",
         class: "metric",
         "aria-expanded": "false",
-        title: def[2],
+        title: definition,
         onclick: function (event) {
           var el = event.currentTarget;
           el.setAttribute("aria-expanded", el.getAttribute("aria-expanded") === "true" ? "false" : "true");
         }
       });
       var valueEl = h("span", { class: "metric__value num" });
-      valueEl.appendChild(document.createTextNode(twoDp(numeric)));
+      valueEl.appendChild(document.createTextNode(isRuntime ? twoDp(numeric) + "s" : twoDp(numeric)));
       valueEl.appendChild(h("small", { text: isRuntime ? "seconds" : "0–1" }));
       btn.appendChild(valueEl);
-      btn.appendChild(h("span", { class: "metric__label", text: def[1] }));
-      btn.appendChild(h("span", { class: "metric__def", text: def[2] }));
+      btn.appendChild(h("span", { class: "metric__label", text: label }));
+      btn.appendChild(h("span", { class: "metric__def", text: definition }));
       grid.appendChild(btn);
     });
 
-    host.appendChild(
-      h(
-        "div",
-        { class: "bench__head" },
-        h("p", { class: "eyebrow", text: "Measured against hand-labelled ground truth" }),
-        h("p", {
-          class: "bench__note",
-          text:
-            "Precision answers “when Faultline flags something, is it right?”. Recall answers “does it find everything?”. Hover or tap a tile for the definition."
-        })
-      )
-    );
-    host.appendChild(grid);
-    byId("bench-count").textContent = shown + " metrics";
+    if (shown) {
+      host.appendChild(
+        h(
+          "div",
+          { class: "bench__head" },
+          h("p", { class: "eyebrow", text: "How accurate is the tool on this corpus" }),
+          h("p", {
+            class: "bench__note",
+            text: "Precision answers “when Faultline flags something, is it right?”. Recall answers “does it find everything?”. Select a tile for the exact definition."
+          })
+        )
+      );
+      host.appendChild(grid);
+    }
+    byId("bench-count").textContent = shown + (shown === 1 ? " metric" : " metrics");
   }
 
   /* ------------------------------------------------------------------ */

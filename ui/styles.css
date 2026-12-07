@@ -2037,3 +2037,91 @@ code.inline-code {
     box-shadow: none;
   }
 }
+
+/* --- benchmark: weak vs hardened pair ----------------------------------- */
+.bench__pair {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: stretch;
+  gap: 14px;
+  margin: 18px 0 6px;
+}
+
+.bench__pair-card {
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 16px 18px;
+  background: var(--surface);
+}
+
+.bench__pair-card--weak {
+  border-color: var(--survived-rule);
+  background: var(--survived-bg);
+}
+
+.bench__pair-card--hardened {
+  border-color: var(--killed-rule);
+  background: var(--killed-bg);
+}
+
+.bench__pair-kicker {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.bench__pair-score {
+  margin: 6px 0 0;
+  font-size: 40px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.bench__pair-card--weak .bench__pair-score {
+  color: var(--survived);
+}
+
+.bench__pair-card--hardened .bench__pair-score {
+  color: var(--killed);
+}
+
+.bench__pair-verdict {
+  margin: 6px 0 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.bench__pair-title {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--ink-soft);
+  line-height: 1.4;
+}
+
+.bench__pair-vs {
+  align-self: center;
+  font-size: 20px;
+  color: var(--ink-mute);
+}
+
+.bench__gap {
+  grid-column: 1 / -1;
+  font-size: 12.5px;
+  color: var(--ink-mute);
+}
+
+@media (max-width: 700px) {
+  .bench__pair {
+    grid-template-columns: 1fr;
+  }
+
+  .bench__pair-vs {
+    justify-self: center;
+  }
+}

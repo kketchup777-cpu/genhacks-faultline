@@ -10,10 +10,10 @@ is not compiled, and it writes the test that pins down each escaped behaviour �
 that it passes on the original and fails on the broken copy.
 
 ```
- 373 mutants injected across 7 AI-written PRs   →  283 killed  →  90 escaped
-  90 escapes probed against concrete inputs     →  34 proven regressions  →  9 harmless rewrites
-  73 README claims cross-checked                →  10 drift from the code
-  every finding re-applied by an independent audit  →  27/27 confirmed  →  precision 1.000
+ 336 mutants injected across 7 AI-written PRs   →  273 caught  →  63 escaped the suite
+  63 survivors probed against concrete inputs    →  34 proven regressions  →  6 harmless rewrites
+  73 README claims cross-checked                 →  10 drift from the code
+  all 34 claimed escapes re-applied by an independent audit  →  precision 1.000
 ```
 
 Run it: `./eval.sh` (no keys, no network, no container).
@@ -36,6 +36,9 @@ behaviour:
 
 And separately, the PR description says *"late fees are capped at $250"* while `FEE_CAP = 25.00`.
 Nothing fails. Every reviewer reads the prose and approves the diff.
+
+Sixteen mutation operators across four fault classes, plus the README check, are what Faultline
+adds to that question.
 
 Mutation testing has existed for decades, and it does answer "do the tests notice a change?".
 Faultline is aimed at a narrower and more current question: ***does this specific AI-written PR
@@ -125,7 +128,8 @@ reported separately instead:
   so they are listed as "cannot confirm" rather than counted against the score. This is why the
   score is a lower bound on the risk, not an upper bound.
 
-**Kill Matrix.** Rows are the functions and README claims, columns are the six fault classes.
+**Kill Matrix.** Rows are the functions and README claims, columns are the five edit classes
+(plus a claim-drift column).
 Green = the suite caught it. Crimson = it survived, i.e. a false green. Click a cell to see the
 three-line sabotage diff next to the deceptive test log.
 
@@ -136,7 +140,7 @@ longer caps anything."*
 ## How it works
 
 ```
-faultline/mutator.py     AST sabotage: 15 operators, 6 fault classes, deterministic order
+faultline/mutator.py     AST sabotage: 16 operators, 4 fault classes, deterministic order
 faultline/runner.py      one throw-away copy per mutant, wall-clock timeout, kill/survive/invalid
 faultline/oracle.py      differential probing: is the survivor a real bug or an equivalent rewrite?
 faultline/countertest.py synthesise → execute on pristine (must pass) → execute on mutant (must fail)
@@ -171,11 +175,11 @@ false-green) and **hardened** (same feature, genuinely tested) pairs:
 
 | fixture | kind | what it is | suite | trust | verdict |
 |---|---|---|---:|---:|---|
-| `billing-fees` | weak | invoice late fees; `abs()` hides the sign, the cap is 10x smaller than documented | 13 green | 77 | FALSE GREEN |
+| `billing-fees` | weak | invoice late fees; `abs()` hides the sign, the cap is 10x smaller than documented | 13 green | 75 | FALSE GREEN |
 | `billing-fees-hardened` | hardened | same feature; sign, cap and one-cent boundary pinned | 14 green | 100 | HARDENED |
-| `drone-guard` | weak | wind + gust abort gate; the gust spread is computed backwards | 13 green | 62 | FALSE GREEN |
+| `drone-guard` | weak | wind + gust abort gate; the gust spread is computed backwards | 13 green | 60 | FALSE GREEN |
 | `drone-guard-hardened` | hardened | same gate; exact decisions at and around each limit | 13 green | 100 | HARDENED |
-| `queue-retry` | weak | retry/backoff; cap dropped, attempt boundary off by one | 12 green | 78 | FALSE GREEN |
+| `queue-retry` | weak | retry/backoff; cap dropped, attempt boundary off by one | 12 green | 76 | FALSE GREEN |
 | `queue-retry-hardened` | hardened | same policy; `MAX_ATTEMPTS ± 1` and the cap covered | 15 green | 100 | HARDENED |
 | `ledger-balance` | weak | double-entry posting; a guard raise turned into `pass` | 12 green | 77 | FALSE GREEN |
 
@@ -187,16 +191,17 @@ the tool claims and confirms it with its own probe grid, so precision is measure
 
 | metric | value | how it is measured |
 |---|---:|---|
-| escape precision | **1.000** | 27/27 claimed escapes confirmed by the independent audit |
+| escape precision | **1.000** | all 34 claimed escapes confirmed by the independent audit |
 | escape recall | **0.944** | 17/18 labelled signature bugs found |
 | claim-drift precision | **1.000** | 10/10 flagged README claims really drift |
 | claim-drift recall | **1.000** | 10/10 labelled drifts flagged |
 | repo verdict accuracy | **1.000** | all 7 fixtures land on the right verdict |
-| trust separation | **+22** | lowest hardened (100) above highest weak (78) |
-| runtime | **~13 s** | 373 mutants at 6 jobs, whole gate under 30 s |
+| trust separation | **+23** | lowest hardened (100) above highest weak (77) |
+| runtime | **~11 s** | 336 mutants at 6 jobs, whole gate under 30 s |
 
 `scripts/gate.py` fails the build if precision drops below 0.95, recall below 0.80, or the
-weak/hardened fixtures stop separating. Details, including what the naive baseline scores
+weak/hardened fixtures stop separating, and `scripts/check_doc_numbers.py` fails it if any number
+quoted in the docs (including this table) disagrees with `ui/metrics.json`. Details, including what the naive baseline scores
 (0.378 precision) and the fixtures the audit rejected during development, are in
 [`BENCHMARK.md`](BENCHMARK.md).
 
@@ -247,9 +252,9 @@ was used either. Nothing in the tool calls a language model at runtime.
 only trustworthy because the agents were checked rather than believed:
 
 - The independent audits in `scripts/verify_findings.py` and `scripts/verify_gt_escapes.py` exist
-  because an agent-written first version reported 37 escapes of which the audit could confirm only
-  32, and because two agent-written ground-truth labels described bugs the fixtures' own tests
-  could actually catch. Both mistakes are written up in `BENCHMARK.md` rather than quietly fixed.
+  because an agent-written first version over-reported its escapes and the audit could only
+  confirm a subset of them — and because two agent-written ground-truth labels described bugs the
+  fixtures' own tests could actually catch. Both mistakes are written up in `BENCHMARK.md` rather than quietly fixed.
 - Several unit tests exist specifically to pin down bugs the agents shipped and later lost:
   the oracle's probe budget, the equivalent-mutant rules, a UTF-8 source-splicing bug, and the
   rejection of "identical `TypeError` on every probe" as evidence of equivalence.
@@ -283,7 +288,7 @@ scripts/
   gate.py                fails the build when a threshold is missed
   compare_metrics.py     proves two runs produce identical metrics
   refresh_ground_truth.py regenerates labels from the current source, then verifies them
-tests/                   57 tests: mutator, the inject→run→prove→repair chain, claims, scoring
+tests/                   70 tests: mutator, the inject→run→prove→repair chain, claims, scoring
 ui/                      standalone static report (no build step, no network)
 docs/                    report schema, internal contracts, corpus authoring spec
 DESIGN.md                why the kill matrix looks the way it does

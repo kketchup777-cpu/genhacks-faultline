@@ -401,3 +401,53 @@ class HygieneTests(unittest.TestCase):
         self.assertNotEqual(first, other)
         self.assertTrue(first.startswith("mutant-"))
         self.assertNotIn("/", first)
+
+
+class DocNumberTests(unittest.TestCase):
+    """F5: a doc number that disagrees with the tool must fail the build, not reach a judge."""
+
+    def test_checker_flags_a_drifted_number(self) -> None:
+        import importlib.util
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent.parent
+        spec = importlib.util.spec_from_file_location(
+            "check_doc_numbers", root / "scripts" / "check_doc_numbers.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)  # type: ignore[union-attr]
+
+        values = module.derived_values()
+        checker = module.check(values, None)
+        self.assertEqual(checker.problems, [], "the committed docs must already agree")
+
+        # Now lie in a doc the checker reads, and prove it notices.
+        original = checker._texts["README.md"]
+        try:
+            checker._texts["README.md"] = original.replace(
+                f"{values['operators']} operators", "99 operators", 1
+            )
+            checker.problems.clear()
+            checker.expect_phrase(
+                "README.md", r"\b(\d{1,2})\s+(?:AST\s+)?(?:mutation\s+)?operators\b",
+                values["operators"], "the operator count",
+            )
+            self.assertTrue(checker.problems, "a wrong operator count must be flagged")
+        finally:
+            checker._texts["README.md"] = original
+
+    def test_equivalent_numbers_are_accepted(self) -> None:
+        import importlib.util
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent.parent
+        spec = importlib.util.spec_from_file_location(
+            "check_doc_numbers", root / "scripts" / "check_doc_numbers.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)  # type: ignore[union-attr]
+        checker = module.Checker({})
+        self.assertTrue(checker.number_matches("1.000", 1.0))
+        self.assertTrue(checker.number_matches("0.944", 0.9444))
+        self.assertTrue(checker.number_matches("11", 11.34))
+        self.assertFalse(checker.number_matches("15", 16))

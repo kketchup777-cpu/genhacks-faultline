@@ -20,19 +20,21 @@ Seven fixture pull requests, four false-green and three hardened, in the pattern
 
 | fixture | kind | domain | suite | mutants | killed | escaped (proven) | trust |
 |---|---|---|---:|---:|---:|---:|---:|
-| `billing-fees` | weak | billing | 13 | 43 | 31 | 6 | 77 |
-| `billing-fees-hardened` | hardened | billing | 14 | 56 | 51 | 0 | 100 |
-| `drone-guard` | weak | drone | 13 | 52 | 26 | 13 | 62 |
-| `drone-guard-hardened` | hardened | drone | 13 | 60 | 54 | 0 | 100 |
-| `ledger-balance` | weak | ledger | 12 | 44 | 28 | 6 | 77 |
-| `queue-retry` | weak | queue | 12 | 58 | 36 | 9 | 78 |
-| `queue-retry-hardened` | hardened | queue | 15 | 60 | 57 | 0 | 100 |
+| `billing-fees` | weak | billing | 13 | 35 | 27 | 6 | 75 |
+| `billing-fees-hardened` | hardened | billing | 14 | 47 | 47 | 0 | 100 |
+| `drone-guard` | weak | drone | 13 | 44 | 23 | 13 | 60 |
+| `drone-guard-hardened` | hardened | drone | 13 | 56 | 55 | 0 | 100 |
+| `ledger-balance` | weak | ledger | 12 | 43 | 28 | 6 | 77 |
+| `queue-retry` | weak | queue | 12 | 51 | 33 | 9 | 76 |
+| `queue-retry-hardened` | hardened | queue | 15 | 60 | 60 | 0 | 100 |
 
-**Totals:** 373 mutants injected, 283 killed, 90 survived, 34 proven behavioural regressions,
-9 equivalent rewrites ruled out, 10 of 73 README claims drifted.
+**Totals:** 336 mutants injected, 273 killed, 63 survived, 34 proven behavioural regressions,
+6 equivalent rewrites ruled out, 10 of 73 README claims drifted. The 22 survivors that are
+neither proven nor harmless are reported as *needs review* and are not counted against any
+fixture's score.
 
-Every weak suite is green before the run. That is the point: `12/12 passed`, `13/13 passed` and
-`13/13 passed` on the three weak fixtures, and still **34 proven regressions** walk through them.
+Every weak suite is green before the run. That is the point: `13/13`, `13/13`, `12/12` and
+`12/12` passed on the four weak fixtures, and still **34 proven regressions** walk through them.
 
 ## The two audits (this is why the numbers can be trusted)
 
@@ -52,8 +54,8 @@ For **every** escape Faultline claims, the auditor:
 It confirms extra categories the tool refuses to claim:
 
 ```
-claimed escapes  : 27        → confirmed bugs: 27  → precision 1.000
-needs review (3) : reported, deliberately not counted (method/factory the tool cannot drive)
+claimed escapes  : 34        → confirmed bugs: 34  → precision 1.000
+needs review (22): survived, but not claimed as bugs and not counted
 ```
 
 An earlier revision of this tool reported `unproven` survivors as if they were bugs and got
@@ -79,12 +81,12 @@ Any label that fails is dropped, not excused — the audit removed two during de
 
 | metric | value | meaning |
 |---|---:|---|
-| escape precision | **1.000** | 27 of 27 claimed escapes confirmed by the independent audit |
+| escape precision | **1.000** | all 34 claimed escapes confirmed by the independent audit |
 | escape recall | **0.944** | 17 of 18 labelled signature bugs found |
 | claim-drift precision | **1.000** | 10 of 10 flagged README claims really drift |
 | claim-drift recall | **1.000** | 10 of 10 labelled drifts flagged |
 | verdict accuracy | **1.000** | all 7 repos land on the right FALSE GREEN / HARDENED verdict |
-| trust separation | **+22** | lowest hardened (100) is above highest weak (78) |
+| trust separation | **+23** | lowest hardened (100) is above highest weak (77) |
 
 The one missed signature bug is `drone-guard`'s `risk_score` clamp: the operator that would
 express it (`clamp_drop` on `min(value, 1.0)`) is generated, but the mutant is killed by the
@@ -95,21 +97,21 @@ against every possible mutation.
 
 | approach | reported escapes | confirmed real | precision |
 |---|---:|---:|---:|
-| "any surviving mutant is a bug" (naive mutmut-style report) | 90 | 34 | 0.378 |
-| Faultline (probe each survivor first) | 27 | 27 | **1.000** |
+| "any surviving mutant is a bug" (naive mutmut-style report) | 63 | 34 | 0.540 |
+| Faultline (probe each survivor first) | 34 | 34 | **1.000** |
 
 Faultline reports *fewer* findings than a naive mutator and gets all of them right. That is the
-product thesis: a 56-item list of maybes is worse than a 27-item list of proofs.
+product thesis: a 63-item list of maybes is worse than a 34-item list of proofs.
 
 ## Runtime
 
 | stage | seconds |
 |---|---:|
 | corpus self-check (7 suites) | 0.6 |
-| Faultline analysis, 373 mutants at 6 jobs | 13.0 |
+| Faultline analysis, 336 mutants at 6 jobs | 11.3 |
 | ground-truth audit (18 labels) | 3.4 |
 | precision audit (27 findings) | 8.1 |
-| Faultline's own suite (57 tests) | 4.4 |
+| Faultline's own suite (70 tests) | 5.1 |
 
 The whole gate is under 30 s on an M-series laptop, which is what makes it usable on every PR.
 

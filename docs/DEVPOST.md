@@ -92,7 +92,7 @@ Results from `./eval.sh` (reproducible with `./eval.sh --check`):
 | audited escape precision | 1.000 (34 of 34 tool-proven escapes re-applied and confirmed by an audit that shares no code with the mutator) |
 | README drift precision / recall | 1.000 / 1.000 (10 of 10) |
 | correct verdict, weak vs hardened | 7 of 7 |
-| gap between lowest hardened and highest weak trust score | +22 points |
+| gap between lowest hardened and highest weak trust score | +23 points |
 | reporting every survivor, as plain mutation testing does | 34 of 90 are proven regressions |
 
 
@@ -103,8 +103,8 @@ Results from `./eval.sh` (reproducible with `./eval.sh --check`):
   probing oracle fixed that, and the cost is that we only probe functions we can call
   directly. Survivors inside class methods or factories are listed as *needs review* and not
   counted.
-- **Our first numbers were too good.** An early version reported 37 escapes; when we added the
-  independent audit, only 32 held up. Two of our own ground-truth labels described bugs the
+- **Our first numbers were too good.** An early version over-reported its escapes; when we added the
+  independent audit, a quarter of them did not survive it. Two of our own ground-truth labels described bugs the
   fixture's tests could actually catch. We kept the audit, removed the bad labels, and wrote
   both mistakes up in `BENCHMARK.md`.
 - **Being careful about what a generated test means.** A counter-test pins down what the code
@@ -121,7 +121,7 @@ Results from `./eval.sh` (reproducible with `./eval.sh --check`):
 - One command (`./eval.sh`) reproduces every number on this page in about 20 seconds, offline,
   with no dependencies to install.
 - It tells good tests from bad: every hardened fixture scores above every weak one, with a
-  22-point gap.
+  23-point gap.
 
 ## What we learned
 
