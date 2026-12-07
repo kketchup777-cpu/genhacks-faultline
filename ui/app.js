@@ -474,7 +474,12 @@
         class: "chip-repo chip-repo--" + (repo.kind || "weak"),
         "aria-pressed": selected ? "true" : "false",
         "data-repo": repo.id || "",
-        title: (repo.one_liner || repo.title || "") + " · " + (repo.verdict || ""),
+        title:
+          (repo.one_liner || repo.title || "") +
+          " · " + (repo.verdict || "") +
+          " · " + int(repo.real_escapes, 0) + " proven · " +
+          int(repo.needs_review, 0) + " need review · " +
+          int(repo.equivalent_escapes, 0) + " harmless",
         onclick: function () {
           selectRepo(repo.id);
         }
@@ -808,21 +813,20 @@
     });
     head.appendChild(headRow);
 
-    var totalEscapes = rows.functions.reduce(function (acc, r) {
-      return acc + r.escaped;
-    }, 0);
-    var totalKilled = rows.functions.reduce(function (acc, r) {
-      return acc + r.killed;
-    }, 0);
+    var totalEscapes = rows.functions.reduce(function (acc, r) { return acc + r.escaped; }, 0);
+    var totalReview = rows.functions.reduce(function (acc, r) { return acc + r.review; }, 0);
+    var totalHarmless = rows.functions.reduce(function (acc, r) { return acc + r.harmless; }, 0);
+    var totalKilled = rows.functions.reduce(function (acc, r) { return acc + r.killed; }, 0);
 
     clear(caption);
     append(caption, [
       h("b", { text: repo.title || repo.id }),
       " — ",
       String(rows.functions.length) + " functions, ",
-      String(rows.claims.length) + " README claims, ",
+      String(rows.claims.length) + " README claims — ",
       h("b", { text: String(totalEscapes) }),
-      " of " + (totalEscapes + totalKilled) + " injected bugs escaped."
+      " proven · " + totalReview + " needs review · " + totalHarmless + " harmless · " +
+        totalKilled + " caught."
     ]);
 
     function addGroup(labelText) {
@@ -1049,6 +1053,52 @@
       }
     }
     return lines;
+  }
+
+  /* "Why it matters" is two sentences, not an operator description:
+     (1) the concrete call and the two values, straight from the probe,
+     (2) what the suite does about it. The operator's own description drops to a grey line. */
+  function whyBlock(failure) {
+    var box = h("div", { class: "detail__why" });
+    box.appendChild(h("p", { class: "eyebrow", text: "Why it matters" }));
+    var lines = [];
+    var divergence = (failure.divergences || [])[0];
+    if (divergence && divergence.args) {
+      var call =
+        (failure.function || "f") +
+        "(" + divergence.args.map(function (a) { return JSON.stringify(a); }).join(", ") + ")";
+      lines.push(
+        call + " returns " + divergence.expected + " today; with this edit it returns " +
+          divergence.actual + "."
+      );
+    } else if (failure.proof_reason) {
+      lines.push(failure.proof_reason);
+    }
+    if (failure.state === "escaped") {
+      lines.push("The suite stayed green with the edit in place, so nothing here pins this behaviour.");
+    } else if (failure.state === "review") {
+      lines.push("Faultline could not drive this function with concrete inputs, so it is not claiming a bug.");
+    } else if (failure.state === "harmless") {
+      lines.push("Every probe returned the same value, so the edit changes nothing a caller can see.");
+    } else if (failure.state === "killed") {
+      lines.push("The suite failed on this edit, which is the outcome you want.");
+    }
+    lines.forEach(function (text) {
+      box.appendChild(h("p", { text: text }));
+    });
+    if (failure.mock_shadowed) {
+      box.appendChild(
+        h("p", {
+          class: "detail__why-note",
+          text: "This function is patched out in the repo's own tests, so an edit to it could never be seen."
+        })
+      );
+    }
+    var operatorNote = failureWhy(failure);
+    if (operatorNote) {
+      box.appendChild(h("p", { class: "detail__why-note", text: operatorNote }));
+    }
+    return box;
   }
 
   function diffPane(failure) {
@@ -1330,18 +1380,7 @@
       split.appendChild(diffPane(failure));
       split.appendChild(logPane(repoObj, failure));
       body.appendChild(split);
-      body.appendChild(
-        h(
-          "div",
-          { class: "detail__why" },
-          h("p", { class: "eyebrow", text: "Why it matters" }),
-          h("p", {
-            text:
-              failureWhy(failure) ||
-              "This report carries no plain-English note for this bug."
-          })
-        )
-      );
+      body.appendChild(whyBlock(failure));
       var ct = failure.countertest;
       if (ct && ct.snippet) {
         var wrap = h("div", { class: "snippet-wrap" });
@@ -1349,24 +1388,74 @@
           h(
             "div",
             { class: "pane__head" },
-            h("span", { text: "Counter-test" }),
+            h("span", { text: "Test that pins today's behaviour" }),
             h("span", {
               class: "pane__badge",
               text: ct.verified
-                ? "verified on " + int(ct.cases, 0) + " cases"
+                ? "green on original · red on broken copy · " + int(ct.cases, 0) + " cases"
                 : "not verified"
             })
           )
         );
+        // Collapsed to the first assertion so the green-log/broken-line pair stays the focus
+        // (REVIEW §4 item 8). Full source is one click away, never hidden.
+        // Skip the module docstring and the import preamble: what a reader wants to see first is
+        // the call and the assertion it pins, not the licence header.
+        var snippetLines = String(ct.snippet).split("\n");
+        var firstAssert = -1;
+        for (var li = 0; li < snippetLines.length; li++) {
+          if (/^\s*self\.assert/.test(snippetLines[li])) {
+            firstAssert = li;
+            break;
+          }
+        }
+        var start = 0;
+        if (firstAssert > 0) {
+          for (var lj = firstAssert; lj >= 0; lj--) {
+            if (/^\s*def\s+test_/.test(snippetLines[lj])) {
+              start = lj;
+              break;
+            }
+          }
+          // keep the class line too
+          for (var lk = start; lk >= 0; lk--) {
+            if (/^class\s+/.test(snippetLines[lk])) {
+              start = lk;
+              break;
+            }
+          }
+        }
+        var head =
+          firstAssert >= 0
+            ? snippetLines.slice(start, firstAssert + 2).join("\n")
+            : snippetLines.slice(0, 12).join("\n");
         var pre = h("pre", { tabindex: "0" });
-        pre.textContent = ct.snippet;
+        pre.textContent = head + "\n\n# … " + int(ct.cases, 0) + " pinned calls; show all to see the rest";
+        var full = h("pre", { tabindex: "0", hidden: "" });
+        full.textContent = ct.snippet;
+        var toggle = h("button", {
+          type: "button",
+          class: "snippet-toggle",
+          text: "show all " + int(ct.cases, 0) + " cases",
+          onclick: function (event) {
+            var open = full.hasAttribute("hidden");
+            if (open) full.removeAttribute("hidden");
+            else full.setAttribute("hidden", "");
+            event.currentTarget.textContent = open
+              ? "hide extra cases"
+              : "show all " + int(ct.cases, 0) + " cases";
+          }
+        });
         wrap.appendChild(pre);
+        wrap.appendChild(full);
+        wrap.appendChild(toggle);
         wrap.appendChild(
           h("div", {
             class: "pane__foot",
-            text: ct.test_name
-              ? "Counter-test: " + ct.test_name
-              : "Counter-test generated by Faultline from the original behaviour"
+            text:
+              "Characterization test — it records what the code does today. Confirm that is what " +
+              "you intended before merging." +
+              (ct.test_name ? " (" + ct.test_name + ")" : "")
           })
         );
         body.appendChild(wrap);

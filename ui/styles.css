@@ -1304,10 +1304,18 @@ pre {
 }
 
 .detail__why {
-  display: grid;
-  grid-template-columns: 108px 1fr;
-  gap: 4px 14px;
-  align-items: start;
+  /* The label sits above the prose. A two-column grid squeezed each sentence into a
+     90-character-wide gutter and turned three sentences into a ragged stack. */
+  display: block;
+  margin-top: 18px;
+  padding: 14px 16px;
+  border-left: 3px solid var(--survived-rule);
+  background: var(--surface-alt);
+  border-radius: 0 6px 6px 0;
+}
+
+.detail__why .eyebrow {
+  margin: 0 0 8px;
 }
 
 .detail__why p {
@@ -2287,4 +2295,33 @@ code.inline-code {
   .chip-repo {
     flex: none;
   }
+}
+
+.detail__why-note {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--ink-mute);
+  line-height: 1.5;
+}
+
+.snippet-toggle {
+  margin: 8px 12px 0;
+  padding: 5px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.snippet-toggle:hover {
+  border-color: var(--accent);
+}
+
+.snippet-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
