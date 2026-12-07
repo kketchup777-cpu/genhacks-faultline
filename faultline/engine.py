@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from faultline import claim_drift, countertest, mutator, oracle, report, runner
-from faultline.util import FAULT_CLASSES, materialize
+from faultline.util import FAULT_CLASSES, materialize, sanitize, sanitize_command
 
 TEST_TIMEOUT = 90.0
 MUTANT_TIMEOUT = 45.0
@@ -141,15 +141,15 @@ def analyze_repo(spec: RepoSpec, *, jobs: int = 8, countertests: bool = True) ->
         "kind": spec.kind,
         "one_liner": spec.one_liner,
         "story": spec.story,
-        "test_command": " ".join(spec.test_command),
+        "test_command": sanitize_command(spec.test_command),
         "suite": {
-            "command": " ".join(command),
+            "command": sanitize_command(command),
             "exit_code": suite.exit_code,
             "tests_run": suite.tests_run,
             "failed": suite.failed,
             "duration": round(suite.duration, 3),
             "green": suite.green,
-            "output_tail": suite.output_tail,
+            "output_tail": sanitize(suite.output_tail),
         },
         "counts": counts,
         "failures": failures,

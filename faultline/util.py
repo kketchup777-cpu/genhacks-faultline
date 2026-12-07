@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -167,6 +168,50 @@ def relpath_of(path: Path, root: Path) -> str:
         return path.resolve().relative_to(root.resolve()).as_posix()
     except ValueError:
         return path.as_posix()
+
+
+_SANITISE = (
+    # absolute interpreter paths -> the command the reader can retype
+    (re.compile(r"/(?:[^\s:\"']+/)*(?:python[\d.]*|pypy[\d.]*)"), "python"),
+    # temp sandbox roots -> nothing, so a traceback shows repo-relative paths
+    (re.compile(r"/private/var/folders/[^\s:]+?/T/faultline-[^/]+/[^/\s:]+/"), ""),
+    (re.compile(r"/var/folders/[^\s:]+?/T/faultline-[^/]+/[^/\s:]+/"), ""),
+    (re.compile(r"/tmp/faultline-[^/]+/[^/\s:]+/"), ""),
+    (re.compile(r"/private/tmp/faultline-[^/]+/[^/\s:]+/"), ""),
+    # the checkout itself, wherever it lives
+    (re.compile(r"/Users/[^\s:]+?/(?=benchmarks|codes|tests|faultline|ui|scripts)"), ""),
+    (re.compile(r"/home/[^\s:]+?/(?=benchmarks|codes|tests|faultline|ui|scripts)"), ""),
+)
+
+
+def sanitize(text: str) -> str:
+    """Strip host-specific paths from captured output.
+
+    A report is pasted into a Devpost page and filmed for a demo, so it must not leak a home
+    directory, a temp sandbox or the interpreter's install path.
+    """
+    if not text:
+        return ""
+    for pattern, replacement in _SANITISE:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def sandbox_name(mutant_id: str) -> str:
+    """A stable, non-revealing directory name for one mutant's throw-away copy.
+
+    Numbering by position made the captured log depend on the order the thread pool happened to
+    finish, which broke reproducibility and leaked a run-specific prefix into the report.
+    """
+    import hashlib
+
+    digest = hashlib.sha256(mutant_id.encode("utf-8")).hexdigest()[:8]
+    return f"mutant-{digest}"
+
+
+def sanitize_command(command: list[str] | tuple[str, ...]) -> str:
+    """Render a command for display with the interpreter path replaced by ``python``."""
+    return sanitize(" ".join(command))
 
 
 def human_seconds(value: float) -> str:

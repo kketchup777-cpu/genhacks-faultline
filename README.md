@@ -65,7 +65,8 @@ separately as *needs review* rather than being counted as bugs.
 ## Quickstart
 
 ```bash
-git clone <this repo> && cd genhacks-open/repo     # no dependencies, Python 3.11+
+git clone https://github.com/kketchup777-cpu/genhacks-faultline  # no dependencies, Python 3.11+
+cd genhacks-faultline
 
 ./eval.sh                     # full benchmark: corpus → report → score → own tests
 ./eval.sh --fast              # skip Faultline's own test suite
@@ -84,8 +85,10 @@ Point it at your own repo (anything with a Python test suite):
 python3 -m faultline scan path/to/your/repo --id my-pr
 ```
 
-Then open `ui/index.html` (works from `file://` because `ui/report.js` embeds the report) or
-serve the folder (`python3 -m http.server -d ui 8000`) to look at the Kill Matrix.
+Then open `ui/index.html`. After a run it shows the report you just generated; from a fresh
+clone (no run yet) it shows the committed sample in `ui/fixtures/demo-report.js`, so it always
+renders something. Serving the folder (`python3 -m http.server -d ui 8000`) lets the page read
+`ui/report.json` directly instead of the embedded copy.
 
 ## What the report tells you
 

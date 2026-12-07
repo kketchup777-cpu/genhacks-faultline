@@ -27,7 +27,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from faultline.mutator import Mutant
-from faultline.util import child_env, copytree, materialize, scratch_dir, tail, truncate
+from faultline.util import (
+    child_env,
+    copytree,
+    materialize,
+    sanitize,
+    sandbox_name,
+    sanitize_command,
+    scratch_dir,
+    tail,
+    truncate,
+)
 
 _OUTPUT_LIMIT = 20_000
 
@@ -55,7 +65,7 @@ class SuiteResult:
 
     def to_dict(self) -> dict:
         return {
-            "command": self.command,
+            "command": sanitize_command(self.command),
             "runner": self.runner,
             "exit_code": self.exit_code,
             "tests_run": self.tests_run,
@@ -208,6 +218,7 @@ def run_suite(root: Path, command: list[str], *, timeout: float = 90) -> SuiteRe
         )
     duration = time.perf_counter() - started
     tests_run, failed = _parse_counts(output, runner, exit_code)
+    output = sanitize(output)
     return SuiteResult(
         command=command,
         runner=runner,
@@ -301,7 +312,7 @@ def run_mutants(
 
         def one(index_mutant: tuple[int, Mutant]) -> MutantResult:
             index, mutant = index_mutant
-            sandbox = root / f"m{index:03d}"
+            sandbox = root / sandbox_name(mutant.id)
             try:
                 if sandbox.exists():
                     shutil.rmtree(sandbox, ignore_errors=True)

@@ -2,6 +2,7 @@
 # Faultline benchmark — the single command that produces every number in the README.
 #
 #   ./eval.sh              full run: corpus -> ui/report.{json,js} -> score -> tests
+#                          (ui/report.* and ui/metrics.json are generated and gitignored)
 #   ./eval.sh --fast       corpus + score only (skips the tool's own test suite)
 #   ./eval.sh --check      verify a previous run reproduces identical metrics
 #   ./eval.sh --only a b    limit the corpus to the named fixtures

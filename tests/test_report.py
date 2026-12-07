@@ -311,3 +311,50 @@ class ScorerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HygieneTests(unittest.TestCase):
+    """A report is pasted into a project page and filmed, so it must not leak host paths."""
+
+    def test_sanitize_removes_machine_paths(self) -> None:
+        from faultline.util import sanitize, sanitize_command
+
+        cases = {
+            "/opt/homebrew/opt/python@3.14/bin/python3.14 -m unittest -q": "python -m unittest -q",
+            "/usr/bin/python3 -m pytest": "python -m pytest",
+            'File "/private/var/folders/nb/x/T/faultline-eval.Ab/faultline-run-cd/m001/tests/t.py", line 3':
+                'File "m001/tests/t.py", line 3',
+            'File "/Users/someone/Projects/genhacks-faultline/tests/t.py", line 9':
+                'File "tests/t.py", line 9',
+        }
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(sanitize(raw), expected)
+        self.assertEqual(
+            sanitize_command(["/opt/homebrew/bin/python3.14", "-m", "unittest"]), "python -m unittest"
+        )
+
+    def test_no_committed_artifact_leaks_a_host_path(self) -> None:
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent.parent
+        suspects = [root / "ui" / "fixtures" / "demo-report.json", root / "README.md",
+                    root / "BENCHMARK.md"]
+        for path in suspects:
+            if not path.exists():
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            with self.subTest(path=path.name):
+                self.assertNotIn("/opt/homebrew", text)
+                self.assertNotIn("/private/var", text)
+
+    def test_sandbox_names_are_stable_and_opaque(self) -> None:
+        from faultline.util import sandbox_name
+
+        first = sandbox_name("repo::pkg/m.py::f::abs_strip::0")
+        second = sandbox_name("repo::pkg/m.py::f::abs_strip::0")
+        other = sandbox_name("repo::pkg/m.py::f::abs_strip::1")
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, other)
+        self.assertTrue(first.startswith("mutant-"))
+        self.assertNotIn("/", first)
