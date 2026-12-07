@@ -166,6 +166,45 @@ class TrustScoreTests(unittest.TestCase):
         self.assertIn("5 tests", section["subline"])
 
 
+class MatrixStateTests(unittest.TestCase):
+    """The four states are the UI contract; unproven survivors must never look like bugs."""
+
+    def test_state_mapping_is_exhaustive(self) -> None:
+        cases = [
+            ({"status": "killed"}, "killed"),
+            ({"status": "survived", "proof": "real"}, "escaped"),
+            ({"status": "survived", "proof": "unproven"}, "review"),
+            ({"status": "survived", "proof": "equivalent"}, "harmless"),
+            ({"status": "invalid"}, "harmless"),
+            ({"status": "timeout", "raw_status": "timeout"}, "review"),
+        ]
+        for entry, expected in cases:
+            with self.subTest(entry=entry):
+                self.assertEqual(report_mod.cell_state(entry), expected)
+
+    def test_every_state_has_a_word(self) -> None:
+        for state in ("killed", "escaped", "review", "harmless"):
+            self.assertTrue(report_mod.STATE_LABELS[state].strip())
+
+    def test_no_section_marks_an_unproven_survivor_as_escaped(self) -> None:
+        section = report_mod.finalize_section(
+            _section(
+                failures=[
+                    _failure(mutant_id="r::unproven", proof="unproven"),
+                    _failure(mutant_id="r::equivalent", proof="equivalent"),
+                    _failure(mutant_id="r::real", proof="real"),
+                    _failure(mutant_id="r::killed", status="killed", proof="n/a"),
+                ],
+                counts={"mutants": 4, "killed": 1, "survived": 3, "invalid": 0},
+            )
+        )
+        by_id = {entry["mutant_id"]: entry for entry in section["failures"]}
+        self.assertEqual(by_id["r::real"]["state"], "escaped")
+        self.assertEqual(by_id["r::unproven"]["state"], "review")
+        self.assertEqual(by_id["r::equivalent"]["state"], "harmless")
+        self.assertEqual(by_id["r::killed"]["state"], "killed")
+
+
 class ReportShapeTests(unittest.TestCase):
     def test_report_matches_the_published_schema(self) -> None:
         sections = [report_mod.finalize_section(_section())]

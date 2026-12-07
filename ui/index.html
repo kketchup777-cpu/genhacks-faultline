@@ -85,8 +85,9 @@
           </label>
           <div class="segmented" role="group" aria-label="Filter by status" id="status-filter">
             <button type="button" data-status="all" aria-pressed="true">All rows</button>
-            <button type="button" data-status="survived" aria-pressed="false">Escaped</button>
-            <button type="button" data-status="killed" aria-pressed="false">Killed</button>
+            <button type="button" data-status="escaped" aria-pressed="false">Escaped</button>
+            <button type="button" data-status="review" aria-pressed="false">Needs review</button>
+            <button type="button" data-status="killed" aria-pressed="false">Caught</button>
           </div>
           <p class="toolbar__hint" id="toolbar-hint"></p>
         </div>
@@ -105,9 +106,10 @@
         <p class="matrix-scroll-hint" id="matrix-scroll-hint" hidden>Swipe the matrix sideways for all six failure signatures →</p>
 
         <p class="matrix-legend">
-          <span class="key"><i data-s="survived"></i> Escaped — a real bug the suite did not catch</span>
-          <span class="key"><i data-s="killed"></i> Killed — the suite failed, as it should</span>
-          <span class="key"><i data-s="none"></i> No injected bug in that class</span>
+          <span class="key"><i data-s="escaped"></i> <b>Escaped</b> — proven: behaviour changed and the suite stayed green</span>
+          <span class="key"><i data-s="review"></i> <b>Needs review</b> — the suite stayed green, but Faultline could not prove this edit matters</span>
+          <span class="key"><i data-s="harmless"></i> <b>Harmless</b> — proven not to change behaviour</span>
+          <span class="key"><i data-s="killed"></i> <b>Caught</b> — the suite failed, as it should</span>
         </p>
 
         <div id="detail-host"></div>

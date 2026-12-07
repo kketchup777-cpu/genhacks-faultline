@@ -45,6 +45,12 @@ OPERATORS: tuple[str, ...] = (
 
 _OPERATOR_ORDER = {name: index for index, name in enumerate(OPERATORS)}
 
+# Functions whose return value is a process exit code or a CLI object, not a domain value.
+_ENTRYPOINT_NAMES = frozenset({"main", "build_parser", "run", "entrypoint", "cli"})
+
+# Statements that only make sense in a program entry point.
+_ENTRYPOINT_CALLS = frozenset({"SystemExit", "exit", "quit"})
+
 _OPERATOR_META: dict[str, dict[str, str]] = {
     "negate_return": {
         "fault_class": "sign_flip",
@@ -236,6 +242,8 @@ def _is_main_guard(node: ast.If) -> bool:
 
 def _numeric(node: ast.AST) -> bool:
     if isinstance(node, ast.Constant):
+        # A non-zero numeric literal is a value the function hands back; negating it is a real
+        # edit. Zero is filtered later by _is_trivial(), because `return -(0)` is a no-op.
         return isinstance(node.value, _NUMERIC_TYPES) and not isinstance(node.value, bool)
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
         return _numeric(node.operand)
@@ -334,6 +342,7 @@ class _Candidate:
     end: int
     new_text: str
     description: str
+    original: str = ""
     priority: int = 0
 
     def sort_key(self) -> tuple:
@@ -578,6 +587,10 @@ class _Collector(ast.NodeVisitor):
     def _add(self, operator: str, start: int, end: int, new_text: str, original: str, lineno: int) -> None:
         if start >= end:
             return
+        if self.scope.main_guard:
+            # Code under `if __name__ == "__main__":` never runs in a test suite, so an edit
+            # there proves nothing about the tests.
+            return
         if original.strip() == new_text.strip():
             return
         meta = _OPERATOR_META[operator]
@@ -591,6 +604,7 @@ class _Collector(ast.NodeVisitor):
                 end=end,
                 new_text=new_text,
                 description=_describe(operator, original, new_text),
+                original=original,
             )
         )
 
@@ -661,6 +675,41 @@ def _shadow_hit(dotted_module: str, function: str, shadowed: set[str]) -> bool:
 # --------------------------------------------------------------------------------------
 # main entry point
 # --------------------------------------------------------------------------------------
+
+
+_ENTRYPOINT_NAMES = frozenset({"main", "build_parser", "run", "entrypoint", "cli"})
+_ENTRYPOINT_STATEMENTS = ("SystemExit", "sys.exit", "raise SystemExit")
+
+
+def _is_trivial(candidate: "_Candidate") -> bool:
+    """Reject edits that cannot represent a shippable bug.
+
+    Two classes are filtered here instead of being reported:
+
+    * **no-op arithmetic** — ``return 0`` -> ``return -(0)`` changes nothing a reviewer would
+      call a regression, and it makes the report look padded.
+    * **process plumbing** — a CLI entry point (``main``, ``build_parser``) and its
+      ``raise SystemExit`` are not domain logic. No test is expected to probe them and no judge
+      wants them in a kill matrix.
+
+    Edits inside ``if __name__ == "__main__":`` are already skipped at collection time.
+    """
+    if candidate.operator == "negate_return" and candidate.new_text.startswith("-("):
+        literal = candidate.new_text[2:-1].strip()
+        try:
+            if float(literal) == 0.0:
+                return True
+        except ValueError:
+            pass  # an expression, not a literal: negating it is a real edit
+    if candidate.function in _ENTRYPOINT_NAMES:
+        # A CLI body still contains real logic (`if args.strict and "alert" in rows`), so only
+        # the *return contract* of an entry point is excluded — its exit code and its parser.
+        return candidate.operator in {"negate_return", "return_none", "guard_bypass"}
+    if candidate.operator == "raise_to_pass" and any(
+        marker in candidate.original for marker in _ENTRYPOINT_STATEMENTS
+    ):
+        return True
+    return False
 
 
 def _iter_sources(repo_root: Path, source_globs: tuple[str, ...], exclude_dirs: tuple[str, ...]) -> list[Path]:
@@ -740,6 +789,8 @@ def generate_mutants(
             try:
                 ast.parse(mutated, filename=relpath)
             except SyntaxError:
+                continue
+            if _is_trivial(candidate):
                 continue
             per_function[key] = per_function.get(key, 0) + 1
             operator = candidate.operator

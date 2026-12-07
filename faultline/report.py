@@ -153,9 +153,42 @@ def trust_score(section: dict) -> dict:
     }
 
 
+# The four states a kill-matrix cell can be in. The UI renders these directly; it never has to
+# infer a colour from `status` + `proof`, which is how unproven survivors ended up crimson.
+STATE_KILLED = "killed"        # green: the suite failed, as it should
+STATE_ESCAPED = "escaped"      # crimson: proven behaviour change the suite did not catch
+STATE_REVIEW = "review"        # grey: survived, but the tool could not prove it matters
+STATE_HARMLESS = "harmless"    # paper: survived and provably changes nothing
+
+STATE_LABELS = {
+    STATE_KILLED: "CAUGHT",
+    STATE_ESCAPED: "ESCAPED",
+    STATE_REVIEW: "NEEDS REVIEW",
+    STATE_HARMLESS: "HARMLESS",
+}
+
+
+def cell_state(entry: dict) -> str:
+    """Map one mutant result to exactly one of the four matrix states."""
+    if entry.get("status") == "killed":
+        return STATE_KILLED
+    if entry.get("status") != "survived":
+        # invalid / timeout are not findings; treat a timeout as review-worthy, the rest as noise
+        return STATE_REVIEW if entry.get("raw_status") == "timeout" else STATE_HARMLESS
+    proof = entry.get("proof")
+    if proof == "real":
+        return STATE_ESCAPED
+    if proof == "equivalent":
+        return STATE_HARMLESS
+    return STATE_REVIEW
+
+
 def finalize_section(section: dict) -> dict:
     """Attach derived numbers (escapes, kill rate, trust score, headline) to one repo."""
     failures = section.get("failures", [])
+    for entry in failures:
+        entry["state"] = cell_state(entry)
+        entry["state_label"] = STATE_LABELS[entry["state"]]
     survivors = [entry for entry in failures if entry.get("status") == "survived"]
     section["real_escapes"] = sum(1 for entry in survivors if entry.get("proof") == "real")
     section["equivalent_escapes"] = sum(1 for entry in survivors if entry.get("proof") == "equivalent")

@@ -241,6 +241,10 @@ def _params_from(node: ast.AST) -> list[_Param] | None:
         literal: object | None = None
         if isinstance(default, ast.Constant) and isinstance(default.value, (int, float, str, bool)):
             literal = default.value
+        elif isinstance(default, ast.UnaryOp) and isinstance(default.op, ast.USub) and isinstance(
+            default.operand, ast.Constant
+        ) and isinstance(default.operand.value, (int, float)):
+            literal = -default.operand.value
         resolved.append(
             _Param(
                 name=param.arg,

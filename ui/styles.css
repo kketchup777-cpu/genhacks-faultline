@@ -2,7 +2,9 @@
    Faultline report UI
    Hand-written CSS. No framework, no web fonts, no network requests.
    Palette: warm neutral paper, one blue accent, two semaphore hues used only
-   for audit status (killed / survived). Every status is also a word.
+   for audit status: crimson only for a *proven* escape, green for caught, grey for
+   needs-review, paper for harmless. Every state is also written as a word, so the grid
+   reads in greyscale.
    ========================================================================== */
 
 /* --- tokens ------------------------------------------------------------- */
@@ -36,6 +38,15 @@
   --survived-bg: #fbe7ea;
   --survived-rule: #f0bfc7;
 
+  /* Needs-review is a neutral grey with a hatch: a survivor we could not prove. It must never
+     read as a bug, so it never gets the crimson. */
+  --review: #5b5f66;
+  --review-bg: #eceae3;
+  --review-rule: #c8c5ba;
+  --harmless: #6d737b;
+  --harmless-bg: #f6f5f1;
+  --harmless-rule: #d8d5cb;
+
   --warn: #7d4b00;
   --warn-bg: #fbf0d9;
 
@@ -68,6 +79,13 @@
     --survived: #ff8b99;
     --survived-bg: #2c1319;
     --survived-rule: #6e2634;
+
+    --review: #b3b8c0;
+    --review-bg: #23262b;
+    --review-rule: #3b4048;
+    --harmless: #9aa0a8;
+    --harmless-bg: #1a1d21;
+    --harmless-rule: #303338;
 
     --warn: #e6b15e;
     --warn-bg: #2a2113;
@@ -939,10 +957,33 @@ pre {
   font-variant-numeric: tabular-nums;
 }
 
-.mx[data-status="survived"] {
+/* crimson: reserved for a proven escape, and for nothing else */
+.mx[data-status="escaped"] {
   background: var(--survived-bg);
   color: var(--survived);
   border-color: var(--survived-rule);
+}
+
+/* grey hatch: the suite stayed green but the edit is not proven to matter */
+.mx[data-status="review"] {
+  background-color: var(--review-bg);
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0 5px,
+    color-mix(in srgb, var(--review) 14%, transparent) 5px 6px
+  );
+  color: var(--review);
+  border-color: var(--review-rule);
+  border-style: dashed;
+}
+
+/* paper: survived and provably changes nothing */
+.mx[data-status="harmless"] {
+  background: var(--harmless-bg);
+  color: var(--harmless);
+  border-color: var(--harmless-rule);
+  border-style: dotted;
+  font-weight: 500;
 }
 
 .mx[data-status="killed"] {
@@ -1015,9 +1056,26 @@ pre {
   flex: none;
 }
 
-.key i[data-s="survived"] {
+.key i[data-s="escaped"] {
   background: var(--survived-bg);
   border-color: var(--survived-rule);
+}
+
+.key i[data-s="review"] {
+  background-color: var(--review-bg);
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0 4px,
+    color-mix(in srgb, var(--review) 22%, transparent) 4px 5px
+  );
+  border-color: var(--review-rule);
+  border-style: dashed;
+}
+
+.key i[data-s="harmless"] {
+  background: var(--harmless-bg);
+  border-color: var(--harmless-rule);
+  border-style: dotted;
 }
 
 .key i[data-s="killed"] {
@@ -1455,11 +1513,31 @@ code.inline-code {
   border-color: var(--survived-rule);
 }
 
+.status--review {
+  background-color: var(--review-bg);
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0 5px,
+    color-mix(in srgb, var(--review) 14%, transparent) 5px 6px
+  );
+  color: var(--review);
+  border-color: var(--review-rule);
+  border-style: dashed;
+}
+
+.status--harmless,
 .status--equivalent,
 .status--unproven {
-  background: var(--surface-alt);
-  color: var(--ink-soft);
-  border-color: var(--rule-strong);
+  background: var(--harmless-bg);
+  color: var(--harmless);
+  border-color: var(--harmless-rule);
+  border-style: dotted;
+}
+
+.status--killed {
+  background: var(--killed-bg);
+  color: var(--killed);
+  border-color: var(--killed-rule);
 }
 
 .empty-row {

@@ -169,17 +169,27 @@
     return "neutral";
   }
 
+  var CHIP_TEXT = {
+    escaped: "ESCAPED",
+    review: "NEEDS REVIEW",
+    harmless: "HARMLESS",
+    killed: "CAUGHT",
+    real: "proven",
+    equivalent: "harmless rewrite",
+    unproven: "not proven",
+    drift: "DRIFT",
+    verified: "VERIFIED",
+    unverifiable: "UNVERIFIABLE"
+  };
+
   function statusChip(word, extraClass) {
     var key = String(word || "").toLowerCase();
-    var known =
-      key === "killed" || key === "survived" || key === "escaped" || key === "drift" ||
-      key === "verified" || key === "unverifiable" || key === "real" ||
-      key === "equivalent" || key === "unproven";
+    var known = Object.prototype.hasOwnProperty.call(CHIP_TEXT, key);
     var mod = known ? key : "unverifiable";
-    if (mod === "survived") mod = "drift";
+    if (mod === "survived") mod = "escaped";
     return h("span", {
       class: "status status--" + mod + (extraClass ? " " + extraClass : ""),
-      text: String(word || "unknown")
+      text: CHIP_TEXT[mod] || String(word || "unknown")
     });
   }
 
@@ -545,6 +555,8 @@
           sub: (f.file || "") + (num(f.line, null) !== null ? ":" + f.line : ""),
           cells: {},
           escaped: 0,
+          review: 0,
+          harmless: 0,
           killed: 0,
           failures: []
         };
@@ -567,12 +579,33 @@
       var row = map[key];
       Object.keys(row.cells).forEach(function (cls) {
         var cell = row.cells[cls];
-        var survived = cell.failures.filter(function (f) {
-          return f.status === "survived";
+        // Worst-state-wins, using the vocabulary the report publishes. The order matters:
+        // a proven escape outranks a needs-review survivor, which outranks a harmless one.
+        var RANK = { escaped: 3, review: 2, harmless: 1, killed: 0 };
+        var worst = "killed";
+        cell.failures.forEach(function (f) {
+          var st = f.state || (f.status === "survived" ? "review" : "killed");
+          if ((RANK[st] || 0) > (RANK[worst] || 0)) worst = st;
         });
-        cell.status = survived.length ? "survived" : "killed";
-        if (cell.status === "survived") row.escaped += survived.length;
-        else row.killed += cell.failures.length;
+        cell.status = worst;
+        cell.state = worst;
+        cell.counts = { escaped: 0, review: 0, harmless: 0, killed: 0 };
+        cell.failures.forEach(function (f) {
+          var st = f.state || (f.status === "survived" ? "review" : "killed");
+          cell.counts[st] = (cell.counts[st] || 0) + 1;
+        });
+        // Sort once, here, so tab 1 is always the finding. renderDetail runs on every render and
+        // re-sorting there would be undone by the next buildRows.
+        var TAB_ORDER = { escaped: 0, review: 1, harmless: 2, killed: 3 };
+        cell.failures = cell.failures.slice().sort(function (a, b) {
+          var sa = TAB_ORDER[a.state || (a.status === "survived" ? "review" : "killed")];
+          var sb = TAB_ORDER[b.state || (b.status === "survived" ? "review" : "killed")];
+          return (sa === undefined ? 9 : sa) - (sb === undefined ? 9 : sb);
+        });
+        row.escaped += cell.counts.escaped;
+        row.review += cell.counts.review;
+        row.harmless += cell.counts.harmless;
+        row.killed += cell.counts.killed;
       });
       row.total = row.failures.length;
       return row;
@@ -587,6 +620,8 @@
         subRich: true,
         cells: {},
         escaped: 0,
+        review: 0,
+        harmless: 0,
         killed: 0,
         total: 1,
         claim: claim
@@ -595,7 +630,8 @@
         row.cells.doc_metric_drift = {
           failure: null,
           claim: claim,
-          status: claim.status === "drift" ? "survived" : "killed",
+          status: claim.status === "drift" ? "escaped" : "killed",
+          state: claim.status === "drift" ? "escaped" : "killed",
           count: 1
         };
         if (claim.status === "drift") row.escaped = 1;
@@ -608,8 +644,10 @@
   }
 
   function rowMatches(row) {
-    if (state.statusFilter === "survived" && row.escaped === 0) return false;
-    if (state.statusFilter === "killed" && (row.escaped > 0 || row.total === 0)) return false;
+    // Only a proven escape counts as "escaped" for the filter; review rows are a third state.
+    if (state.statusFilter === "escaped" && row.escaped === 0) return false;
+    if (state.statusFilter === "review" && row.review === 0) return false;
+    if (state.statusFilter === "killed" && (row.escaped > 0 || row.review > 0 || row.total === 0)) return false;
     var q = state.rowFilter.trim().toLowerCase();
     if (!q) return true;
     var hay = (
@@ -758,7 +796,10 @@
           "span",
           { class: "row-escapes" + (row.escaped > 0 ? " row-escapes--bad" : "") },
           h("b", { text: String(row.escaped) }),
-          " of " + row.total + (row.total === 1 ? " escaped" : " escaped")
+          " proven",
+          row.review ? h("span", { class: "row-escapes__aside", text: " · " + row.review + " review" }) : null,
+          row.harmless ? h("span", { class: "row-escapes__aside", text: " · " + row.harmless + " same" }) : null,
+          h("span", { class: "row-escapes__aside", text: " · " + row.killed + " caught" })
         )
       );
       tr.appendChild(th);
@@ -775,25 +816,39 @@
         var count = cell.count || (cell.failures ? cell.failures.length : 1);
         var isOpen =
           state.open && state.open.rowKey === row.key && state.open.fcId === cls.id;
+        var STATE_WORD = {
+          escaped: "Escaped",
+          review: "Review",
+          harmless: "Same",
+          killed: "Caught"
+        };
+        var STATE_SPOKEN = {
+          escaped: "escaped, a proven bug the suite did not catch",
+          review: "needs review, survived but not proven to change behaviour",
+          harmless: "harmless, proven not to change behaviour",
+          killed: "caught by the suite"
+        };
+        var cellState = cell.state || cell.status;
         var btn = h("button", {
           type: "button",
           class: "mx",
-          "data-status": cell.status,
+          "data-status": cellState,
+          "data-state": cellState,
           "data-row": row.key,
           "data-fc": cls.id,
           "aria-expanded": isOpen ? "true" : "false",
           "aria-label":
             (cls.label || cls.id) +
             ": " +
-            (cell.status === "survived" ? "escaped" : "killed") +
-            (count > 1 ? ", " + count + " bugs" : "") +
+            (STATE_SPOKEN[cellState] || cellState) +
+            (count > 1 ? ", " + count + " edits" : "") +
             " in " + row.label +
             " — open details",
           onclick: function (event) {
             openDetail(row.key, cls.id, event.currentTarget);
           }
         });
-        btn.appendChild(h("span", { text: cell.status === "survived" ? "Escaped" : "Killed" }));
+        btn.appendChild(h("span", { text: STATE_WORD[cellState] || cellState }));
         if (count > 1) btn.appendChild(h("span", { class: "mx__count", text: "× " + count }));
         td.appendChild(btn);
         tr.appendChild(td);
@@ -853,8 +908,9 @@
       " of " +
       allRows.length +
       " rows";
-    if (state.statusFilter === "killed") hint += " · only rows with no escapes";
-    if (state.statusFilter === "survived") hint += " · only rows with escapes";
+    if (state.statusFilter === "killed") hint += " · only rows with nothing escaped";
+    if (state.statusFilter === "escaped") hint += " · only rows with a proven escape";
+    if (state.statusFilter === "review") hint += " · only rows that need review";
     byId("toolbar-hint").textContent = hint;
 
     var claimsDrift = repoClaims(repo).drift;
@@ -1100,6 +1156,8 @@
     var cls = null;
     for (var j = 0; j < classes.length; j++) if (classes[j].id === open.fcId) cls = classes[j];
 
+    // Tabs are pre-sorted in buildRows: proven escape, needs-review, harmless, caught.
+
     var panel = h("section", {
       class: "detail",
       id: "detail",
@@ -1129,9 +1187,9 @@
     var meta = h("div", { class: "detail__meta" });
     if (cell.failures) {
       var survivedHere = cell.failures.filter(function (f) { return f.status === "survived"; });
-      meta.appendChild(
-        statusChip(survivedHere.length ? "escaped" : "killed")
-      );
+      var provenHere = cell.failures.filter(function (f) { return f.state === "escaped"; });
+      var reviewHere = cell.failures.filter(function (f) { return f.state === "review"; });
+      meta.appendChild(statusChip(provenHere.length ? "escaped" : reviewHere.length ? "review" : "killed"));
       if (cell.failures.length > 1) {
         meta.appendChild(
           h("span", {
@@ -1187,7 +1245,7 @@
             "aria-pressed": idx === current ? "true" : "false",
             text:
               idx + 1 + " · " + (f.operator || "mutation") +
-              (f.status === "survived" ? " (escaped)" : " (killed)"),
+              " (" + ((f.state_label || (f.status === "survived" ? "ESCAPED" : "CAUGHT")).toLowerCase()) + ")",
             onclick: function () {
               state.open.item = idx;
               renderMatrix();
@@ -1288,6 +1346,8 @@
       closeDetail();
       return;
     }
+    // `item: 0` is deliberate: renderDetail sorts the cell so index 0 is the proven escape when
+    // the cell holds one, so clicking a crimson cell never lands on a caught mutant.
     state.open = { rowKey: rowKey, fcId: fcId, item: 0 };
     lastTrigger = trigger || null;
     renderMatrix();

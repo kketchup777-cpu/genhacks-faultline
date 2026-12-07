@@ -276,6 +276,41 @@ class MutatorContractTests(unittest.TestCase):
             self.assertIn("pass", mutant.source)
             ast.parse(mutant.source)
 
+    def test_trivial_and_entrypoint_edits_are_not_reported(self) -> None:
+        """`return -(0)` and process plumbing are noise, not findings."""
+        body = (
+            'import sys\n'
+            '\n'
+            '\n'
+            'def fee(base):\n'
+            '    if base < 0:\n'
+            '        return 0\n'
+            '    return base * 2\n'
+            '\n'
+            '\n'
+            'def main():\n'
+            '    print("hi")\n'
+            '    return 0\n'
+            '\n'
+            '\n'
+            'if __name__ == "__main__":\n'
+            '    raise SystemExit(main())\n'
+        )
+        _write(str(self.root), "pkg/entry.py", body)
+        mutants = generate_mutants("sample", self.root, max_total=200)
+        diffs = "\n".join(m.diff for m in mutants)
+        self.assertNotIn("-(0)", diffs, "negating a zero literal is not a shippable bug")
+        self.assertNotIn("SystemExit", diffs, "process plumbing is not reportable")
+        entry = [m for m in mutants if m.function in {"main"}]
+        self.assertEqual(entry, [], "the CLI entry point must not be mutated")
+        # ...but the real edits in the same file are still generated
+        self.assertTrue([m for m in mutants if m.function == "fee"])
+
+    def test_main_guard_body_is_never_mutated(self) -> None:
+        mutants = generate_mutants("sample", self.root, max_total=200)
+        for mutant in mutants:
+            self.assertNotIn("print(late_fee(1, 1, 1))", mutant.diff, mutant.id)
+
     def test_non_ascii_source_splicing(self) -> None:
         _write(
             str(self.root),

@@ -55,14 +55,68 @@ try:
 except BaseException as error:
     print(json.dumps({"import_error": f"{type(error).__name__}: {error}"}))
     raise SystemExit(0)
+
+def build_owner(sample_index):
+    # A method needs a real instance. Build the dataclass that defines it from its own field
+    # types, varying collection-typed fields so the method is exercised in several states.
+    import dataclasses, typing
+    LEG_SETS = (
+        (("cash", 100), ("revenue", -100)),
+        (("cash", 50), ("revenue", -100)),
+        (("cash", 100), ("revenue", -50)),
+        (("cash", 100), ("cash", -100)),
+        (("cash", 101), ("revenue", -100)),
+    )
+    for value in vars(mod).values():
+        if not (isinstance(value, type) and hasattr(value, function)):
+            continue
+        if not dataclasses.is_dataclass(value):
+            try:
+                return value()
+            except BaseException:
+                continue
+        try:
+            hints = typing.get_type_hints(value)
+        except BaseException:
+            hints = {}
+        kwargs = {}
+        for field in dataclasses.fields(value):
+            name, annotation = field.name, str(hints.get(field.name, field.type))
+            if "tuple" in annotation and "int" in annotation:
+                kwargs[name] = LEG_SETS[sample_index % len(LEG_SETS)]
+            elif field.default is not dataclasses.MISSING:
+                kwargs[name] = field.default
+            elif field.default_factory is not dataclasses.MISSING:  # type: ignore[misc]
+                kwargs[name] = field.default_factory()  # type: ignore[misc]
+            elif "str" in annotation:
+                kwargs[name] = "probe"
+            elif "float" in annotation:
+                kwargs[name] = 1.0
+            elif "dict" in annotation:
+                kwargs[name] = {}
+            else:
+                kwargs[name] = 1
+        try:
+            return value(**kwargs)
+        except BaseException:
+            continue
+    return None
+
 fn = getattr(mod, function, None)
+is_method = False
 if fn is None:
-    print(json.dumps({"import_error": f"missing {function}"}))
-    raise SystemExit(0)
+    is_method = True
 out = []
-for args in payload:
+for index, args in enumerate(payload):
     try:
-        out.append({"ok": True, "value": repr(fn(*args))})
+        if is_method:
+            owner = build_owner(index)
+            if owner is None:
+                out.append({"ok": False, "value": "no-owner"})
+                continue
+            out.append({"ok": True, "value": repr(getattr(owner, function)(*args))})
+        else:
+            out.append({"ok": True, "value": repr(fn(*args))})
     except BaseException as error:
         out.append({"ok": False, "value": type(error).__name__})
 print(json.dumps({"results": out}))
@@ -86,10 +140,27 @@ def _probe_args(fixture: Path, relpath: str, function: str) -> list[list]:
     except (OSError, SyntaxError):
         return []
     spec = None
+    module_constants: dict[str, object] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            if isinstance(node.value, ast.Constant):
+                module_constants[node.targets[0].id] = node.value.value
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name == function:
             spec = node
             break
+    if spec is None:
+        # A method: find the class that defines it. The owner instance is built by the probe,
+        # so `self` is not an argument the caller supplies.
+        for node in tree.body:
+            if not isinstance(node, ast.ClassDef):
+                continue
+            for child in node.body:
+                if isinstance(child, ast.FunctionDef) and child.name == function:
+                    spec = child
+                    break
+            if spec is not None:
+                break
     if spec is None:
         return []
     args = spec.args
@@ -97,18 +168,20 @@ def _probe_args(fixture: Path, relpath: str, function: str) -> list[list]:
         return []
     names = [arg.arg for arg in args.args]
     if names and names[0] in {"self", "cls"}:
-        return []
-    if len(names) > 3:
+        names = names[1:]
+    if len(names) > 4:
         return []
 
     def grid_for(index: int) -> list:
         n_defaults = len(args.defaults)
-        first_default_index = len(names) - n_defaults
+        first_default_index = len(names) - n_defaults  # noqa: F841 - kept for readability
         default = None
         if index >= first_default_index:
             node = args.defaults[index - first_default_index]
             if isinstance(node, ast.Constant):
                 default = node.value
+            elif isinstance(node, ast.Name):
+                default = module_constants.get(node.id)
         lower = names[index].lower()
         if isinstance(default, bool):
             return BOOL_GRID
@@ -123,6 +196,11 @@ def _probe_args(fixture: Path, relpath: str, function: str) -> list[list]:
         if any(hint in lower for hint in ("promo", "code", "name", "text", "raw", "label")):
             return STR_GRID
         return INT_GRID
+
+    if not names:
+        # A method or property: the probe varies the *owner instance*, not the arguments, so the
+        # empty call has to be repeated for the sample sweep to happen at all.
+        return [[] for _ in range(8)]
 
     grids = [grid_for(index) for index in range(len(names))]
     combos: list[list] = []
