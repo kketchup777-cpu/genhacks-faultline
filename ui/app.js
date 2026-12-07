@@ -312,14 +312,18 @@
 
   function renderHero(report) {
     var host = clear(byId("hero"));
-    var s = report.summary || {};
-    var killed = int(s.killed, 0);
-    var survived = int(s.survived, 0);
-    var injected = killed + survived;
-    var realEscapes = int(s.real_escapes, int(s.escape_count, 0));
-    var claimsTotal = int(s.claims_total, 0);
-    var claimsDrifted = int(s.claims_drifted, 0);
-    var green = suiteIsGreen(report);
+    // The landing object is ONE pull request (DESIGN.md item 1). The corpus aggregate lives in
+    // the Benchmark section, because "34 of 336 across 7 repos" answers a question nobody asked
+    // before they know what a planted bug is.
+    var selected = repo() || (report.repos || [])[0] || {};
+    var s = selected || {};
+    var counts = repoCounts(selected);
+    var claims = repoClaims(selected);
+    var escaped = int(s.real_escapes, 0);
+    var review = int(s.needs_review, 0);
+    var harmless = int(s.equivalent_escapes, 0);
+    var suite = s.suite || {};
+    var green = suite.exit_code === 0;
 
     var scoreValue = num(s.trust_score, null);
     var scoreBox = h(
@@ -336,40 +340,44 @@
       h("div", { class: "hero__chips" }, verdictChip(s.verdict))
     );
 
+    // Line 2 is the argument in one sentence: the suite passes, and N bugs got through anyway.
+    var headline =
+      green && escaped
+        ? suite.tests_run + " of " + suite.tests_run + " tests pass — and " + escaped +
+          (escaped === 1 ? " planted bug got" : " planted bugs got") + " through anyway"
+        : s.headline || "No headline in this report";
+
     var facts = h("div", { class: "facts" });
     facts.appendChild(
       h(
         "div",
-        { class: "fact" + (realEscapes > 0 ? " fact--bad" : " fact--ok") },
-        h("span", { class: "fact__value num", text: realEscapes + " of " + injected }),
-        h("span", { class: "fact__label", text: "injected bugs escaped the suite" })
-      )
-    );
-    facts.appendChild(
-      h(
-        "div",
-        { class: "fact" + (green === false ? " fact--bad" : green === true ? " fact--ok" : "") },
-        h("span", {
-          class: "fact__value",
-          text: green === null ? "Unknown" : green ? "Green" : "Red"
-        }),
+        { class: "fact" + (escaped > 0 ? " fact--bad" : " fact--ok") },
+        h("span", { class: "fact__value num", text: String(escaped) }),
         h("span", {
           class: "fact__label",
-          text:
-            green === null
-              ? "suite result not reported"
-              : green
-              ? "every suite exited 0"
-              : "a suite was already failing"
+          text: "proven " + (escaped === 1 ? "escape" : "escapes") + " of " + counts.mutants + " edits"
         })
       )
     );
     facts.appendChild(
       h(
         "div",
-        { class: "fact" + (claimsDrifted > 0 ? " fact--bad" : " fact--ok") },
-        h("span", { class: "fact__value num", text: claimsDrifted + " of " + claimsTotal }),
-        h("span", { class: "fact__label", text: "README claims drifted from the code" })
+        { class: "fact" + (green ? " fact--ok" : " fact--bad") },
+        h("span", { class: "fact__value", text: green ? "Green" : "Red" }),
+        h("span", {
+          class: "fact__label",
+          text: green
+            ? "the suite exits 0 · " + int(counts.killed, 0) + " edits caught"
+            : "the suite was already failing"
+        })
+      )
+    );
+    facts.appendChild(
+      h(
+        "div",
+        { class: "fact" + (claims.drift > 0 ? " fact--bad" : " fact--ok") },
+        h("span", { class: "fact__value num", text: claims.drift + " of " + claims.total }),
+        h("span", { class: "fact__label", text: "README claims disagree with the code" })
       )
     );
     facts.appendChild(
@@ -377,56 +385,40 @@
         "div",
         { class: "fact" },
         h("span", { class: "fact__value num", text: seconds(s.runtime_seconds) }),
-        h("span", {
-          class: "fact__label",
-          text: "total runtime, " + int(s.repos_scanned, (report.repos || []).length) + " repos"
-        })
+        h("span", { class: "fact__label", text: "to break it " + counts.mutants + " ways and probe every survivor" })
       )
     );
-
-    var explainer = h("div", { class: "explainer" });
-    var explainerText = h("p");
-    explainerText.appendChild(
-      richText(
-        "**What Faultline does.** Across " +
-          int(s.repos_scanned, (report.repos || []).length) +
-          " repositories it built " +
-          injected +
-          " throwaway copies, each with one small, deliberate bug planted in it — a flipped sign, a " +
-          "dropped clamp, a guard that returns nothing, a boundary moved by one. Then it ran each " +
-          "repository's own test suite against every broken copy. A bug that makes the suite fail was " +
-          "**killed**. A bug the suite does not notice **escaped**: the tests still pass, the build stays " +
-          "green, and the defect ships. " +
-          realEscapes +
-          " real regressions escaped here."
-      )
-    );
-    explainer.appendChild(explainerText);
-    var glossary = h("dl", { class: "explainer__glossary" });
-    [
-      ["Injected bug", "one behaviour-changing edit in a throwaway copy"],
-      ["Killed", "the suite failed, so it can see this failure"],
-      ["Escaped", "the suite stayed green with the bug in place"]
-    ].forEach(function (pair) {
-      glossary.appendChild(h("dt", { text: pair[0] }));
-      glossary.appendChild(h("dd", { text: pair[1] }));
-    });
-    explainer.appendChild(glossary);
 
     var read = h(
       "div",
       { class: "hero__read" },
-      h("h1", {
-        class: "hero__headline",
-        text: s.headline || "No headline in this report"
-      }),
+      h("p", { class: "hero__kicker", text: (s.one_liner || s.title || "") + " · " + (s.kind || "") }),
+      h("h1", { class: "hero__headline", text: headline }),
       s.subline ? h("p", { class: "hero__subline", text: s.subline }) : null,
       facts
     );
 
     host.appendChild(scoreBox);
     host.appendChild(read);
-    host.appendChild(explainer);
+
+    if (review || harmless) {
+      host.appendChild(
+        h("p", {
+          class: "hero__aside",
+          text:
+            (review
+              ? review + (review === 1 ? " further edit stayed" : " further edits stayed") +
+                " green but is not proven to matter (needs review). "
+              : "") +
+            (harmless
+              ? harmless + (harmless === 1 ? " is a provably harmless rewrite. " : " are provably harmless rewrites. ")
+              : "") +
+            "Only the crimson cells are bugs."
+        })
+      );
+    }
+
+    // "How to read this" is a collapsible below the matrix now, not a wall above it.
   }
 
   /* ------------------------------------------------------------------ */
@@ -471,51 +463,105 @@
     var host = clear(byId("repos"));
     var repos = report.repos || [];
     byId("repos-count").textContent =
-      repos.length + (repos.length === 1 ? " repository" : " repositories");
+      "Benchmark PRs (" + repos.length + ")";
 
+    // A one-line strip, not a wall of cards: DESIGN.md wants the matrix above the fold, and the
+    // repo picker is navigation, not content.
     repos.forEach(function (repo) {
-      var counts = repoCounts(repo);
-      var claims = repoClaims(repo);
       var selected = repo.id === state.repoId;
       var btn = h("button", {
         type: "button",
-        class: "repo",
+        class: "chip-repo chip-repo--" + (repo.kind || "weak"),
         "aria-pressed": selected ? "true" : "false",
         "data-repo": repo.id || "",
+        title: (repo.one_liner || repo.title || "") + " · " + (repo.verdict || ""),
         onclick: function () {
           selectRepo(repo.id);
         }
       });
       btn.appendChild(
-        h(
-          "span",
-          { class: "repo__title" },
-          h("span", { text: repo.title || repo.id || "Untitled repo" }),
-          verdictChip(repo.verdict, true)
-        )
+        h("span", { class: "chip-repo__name", text: shortTitle(repo.title || repo.id || "untitled") })
       );
       btn.appendChild(
-        h(
-          "span",
-          { class: "repo__score" },
-          h("span", { class: "num", text: String(int(repo.trust_score, 0)) }),
-          h("small", { text: "trust" })
-        )
+        h("span", { class: "chip-repo__score num", text: String(int(repo.trust_score, 0)) })
       );
-      btn.appendChild(
-        h("span", { class: "repo__one-liner", text: repo.one_liner || repo.story || "" })
-      );
-      var stats = h("span", { class: "repo__stats" });
-      stats.appendChild(h("span", null, h("b", { text: String(counts.survived) }), " escaped"));
-      stats.appendChild(h("span", null, h("b", { text: String(counts.killed) }), " killed"));
-      stats.appendChild(
-        h("span", null, h("b", { text: String(claims.drift) }), " claims drifted")
-      );
-      if (repo.kind) stats.appendChild(h("span", { text: repo.kind === "hardened" ? "hardened PR" : "unreviewed PR" }));
-      btn.appendChild(stats);
-      btn.appendChild(h("span", { class: "repo__selected-note", text: "Showing below" }));
       host.appendChild(btn);
     });
+  }
+
+  /* The titles are long sentences ("Invoice late fees — clamp overdue charges"); a strip needs
+     the domain, not the sentence. */
+  function shortTitle(title) {
+    var head = String(title).split("—")[0].trim();
+    return head.length > 34 ? head.slice(0, 32).trim() + "…" : head;
+  }
+
+  /* The explainer that used to sit above the fold, moved behind a disclosure below the matrix,
+     so the first screen is the evidence and not the tutorial. */
+  function renderHowTo(repo) {
+    var host = byId("howto-body");
+    if (!host) return;
+    host.textContent = "";
+    var counts = repoCounts(repo || {});
+    var escaped = int(repo && repo.real_escapes, 0);
+    var copy = h("p");
+    copy.appendChild(
+      richText(
+        "Faultline built **" + counts.mutants + "** throwaway copies of this PR, each with one small, " +
+          "deliberate bug planted in it: a flipped sign, a dropped clamp, a guard that returns " +
+          "nothing, a boundary moved by one. Then it ran this PR's own test suite against every " +
+          "broken copy. A bug the suite fails on is **caught**. A bug the suite does not notice " +
+          "**escaped**: the tests still pass and the defect ships. **" + escaped + "** proven " +
+          "regressions escaped here."
+      )
+    );
+    host.appendChild(copy);
+    var glossary = h("dl", { class: "explainer__glossary" });
+    [
+      ["Escaped", "proven: the behaviour changed and the suite stayed green"],
+      ["Needs review", "the suite stayed green, but Faultline could not prove the edit matters"],
+      ["Harmless", "proven not to change behaviour, so not a bug"],
+      ["Caught", "the suite failed, as it should"]
+    ].forEach(function (pair) {
+      glossary.appendChild(h("dt", { text: pair[0] }));
+      glossary.appendChild(h("dd", { text: pair[1] }));
+    });
+    host.appendChild(glossary);
+  }
+
+  function renderMatrixVerdict(repo) {
+    var host = byId("matrix-verdict");
+    if (!host) return;
+    host.textContent = "";
+    var suite = (repo && repo.suite) || {};
+    var escaped = int(repo && repo.real_escapes, 0);
+    var review = int(repo && repo.needs_review, 0);
+    var harmless = int(repo && repo.equivalent_escapes, 0);
+    var green = suite.exit_code === 0;
+    var tests = int(suite.tests_run, 0);
+    if (!green) {
+      host.className = "matrix-verdict matrix-verdict--bad";
+      host.appendChild(
+        h("span", {
+          text: "✗ the suite was already failing before any edit — nothing here can be trusted"
+        })
+      );
+      return;
+    }
+    host.className = "matrix-verdict";
+    host.appendChild(h("span", { class: "matrix-verdict__mark", "aria-hidden": "true", text: "✓" }));
+    host.appendChild(
+      h("span", {
+        text:
+          tests + "/" + tests + " tests passed on the original — the crimson cells are bugs they let through"
+      })
+    );
+    host.appendChild(
+      h("span", {
+        class: "matrix-verdict__aside",
+        text: escaped + " proven · " + review + " needs review · " + harmless + " harmless"
+      })
+    );
   }
 
   /* ------------------------------------------------------------------ */
@@ -535,7 +581,13 @@
     classes.forEach(function (c) {
       if (c && c.id) byIdMap[c.id] = c;
     });
-    return FAULT_CLASS_ORDER.map(function (id, index) {
+    // Trust the report's own list; fall back to the schema order only when it is absent. This
+    // is why a retired column (mock_bypass) cannot linger in the header after the tool stops
+    // publishing it.
+    var published = FAULT_CLASS_ORDER.filter(function (id) {
+      return !classes.length || byIdMap[id];
+    });
+    return published.map(function (id, index) {
       return byIdMap[id] || FALLBACK_CLASSES[index];
     });
   }
@@ -740,7 +792,9 @@
     var allRows = rows.functions.concat(rows.claims);
     var visible = allRows.filter(rowMatches);
 
+    renderMatrixVerdict(repo);
     renderBrief(repo);
+    renderHowTo(repo);
 
     var headRow = h(
       "tr",
@@ -1350,6 +1404,7 @@
     // the cell holds one, so clicking a crimson cell never lands on a caught mutant.
     state.open = { rowKey: rowKey, fcId: fcId, item: 0 };
     lastTrigger = trigger || null;
+    updateHash();
     renderMatrix();
     var panel = byId("detail");
     if (panel) {
@@ -1362,6 +1417,7 @@
 
   function closeDetail() {
     if (!state.open) return;
+    updateHash();
     var rowKey = state.open.rowKey;
     var fcId = state.open.fcId;
     state.open = null;
@@ -1592,6 +1648,7 @@
   function selectRepo(id) {
     state.repoId = id;
     state.open = null;
+    updateHash();
     renderRepos(state.report);
     renderMatrix();
     renderClaims();
@@ -1608,6 +1665,17 @@
       }
     }
     state.repoId = (preferred || repos[0] || {}).id || null;
+
+    // A finding is linkable: #billing-fees/is_past_due/boolean_flip opens that PR and that cell.
+    var link = parseHash();
+    if (link && link.repoId) {
+      var known = false;
+      for (var k = 0; k < repos.length; k++) if (repos[k].id === link.repoId) known = true;
+      if (known) {
+        state.repoId = link.repoId;
+        pendingDeepLink = link;
+      }
+    }
 
     var generated = report.generated_at;
     var gen = report.generator || {};
@@ -1634,6 +1702,78 @@
     renderClaims();
     renderBench();
     renderLegend();
+    applyDeepLink();
+  }
+
+  /* --- deep links ----------------------------------------------------- */
+
+  var pendingDeepLink = null;
+
+  function parseHash() {
+    var raw = (location.hash || "").replace(/^#/, "");
+    if (!raw) return null;
+    var parts = raw.split("/").map(function (part) {
+      try {
+        return decodeURIComponent(part);
+      } catch (error) {
+        return part;
+      }
+    });
+    if (!parts[0]) return null;
+    return { repoId: parts[0], rowLabel: parts[1] || null, faultClass: parts[2] || null };
+  }
+
+  function applyDeepLink() {
+    var link = pendingDeepLink || parseHash();
+    if (!link || !link.rowLabel) return;
+    pendingDeepLink = null;
+    // Rows are keyed by file+function, but a link should read like the PR: match on the label.
+    var rows = buildRows(repo(), faultClasses(state.report));
+    var all = rows.functions.concat(rows.claims);
+    var target = null;
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].label === link.rowLabel) {
+        target = all[i];
+        break;
+      }
+    }
+    if (!target) return;
+    var fcId = link.faultClass;
+    if (!fcId || !target.cells[fcId]) {
+      fcId = null;
+      // fall back to the cell that holds the most interesting finding in that row
+      Object.keys(target.cells).forEach(function (key) {
+        if (!fcId) fcId = key;
+        else if (target.cells[key].escaped && !target.cells[fcId].escaped) fcId = key;
+      });
+    }
+    if (!fcId) return;
+    state.open = { rowKey: target.key, fcId: fcId, item: 0 };
+    renderMatrix();
+    var panel = byId("detail");
+    if (panel && panel.scrollIntoView) panel.scrollIntoView({ block: "center", behavior: "auto" });
+  }
+
+  function updateHash() {
+    if (!state.repoId) return;
+    var next = "#" + state.repoId;
+    if (state.open) {
+      var rows = buildRows(repo(), faultClasses(state.report));
+      var all = rows.functions.concat(rows.claims);
+      for (var i = 0; i < all.length; i++) {
+        if (all[i].key === state.open.rowKey) {
+          next += "/" + all[i].label + "/" + state.open.fcId;
+          break;
+        }
+      }
+    }
+    if (location.hash !== next) {
+      try {
+        history.replaceState(null, "", next);
+      } catch (error) {
+        location.hash = next;
+      }
+    }
   }
 
   function renderEmpty() {
@@ -1669,6 +1809,20 @@
 
   function boot() {
     wireToolbar();
+    window.addEventListener("hashchange", function () {
+      var link = parseHash();
+      if (!link) return;
+      if (link.repoId && link.repoId !== state.repoId) {
+        state.repoId = link.repoId;
+        state.open = null;
+        renderHero(state.report);
+        renderRepos(state.report);
+        renderMatrix();
+        renderClaims();
+      }
+      pendingDeepLink = link;
+      applyDeepLink();
+    });
     loadReport().then(
       function (found) {
         if (found) renderReport(found.report, found.source);

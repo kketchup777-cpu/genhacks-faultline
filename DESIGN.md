@@ -23,7 +23,11 @@ the reader already cares about:
   a returning user compare two PRs by eye.
 
 Empty cells matter as much as filled ones: a row of empty cells says "this function happens not
-to be vulnerable to those six classes", which prevents the matrix from reading as fake noise.
+to be vulnerable to those kinds of break", which prevents the matrix from reading as fake noise.
+
+There are five columns, not six: *mocked* is a property of the **test** (the function is patched
+out), so it is a `MOCKED` badge on the row rather than a column that would steal an operator's own
+fault class.
 
 ## Visual grammar
 
@@ -50,16 +54,38 @@ Rules:
 
 ## The 10-second read (top of page)
 
+One pull request, not a corpus average. Live capture from `benchmarks/corpus/billing-fees`:
+
 ```
-       60 / 100   D              FALSE GREEN
-       13 of 36 injected bugs slipped past a fully green suite
-       the suite exits 0 · 2 README claims disagree with the code · 1.0 s
-  (sample from benchmarks/corpus/drone-guard; every number here is real)
+       75 / 100   C              FALSE GREEN
+       AI PR #214 — 'clamp overdue fees with abs() so the ledger cannot drift' · weak
+       13 of 13 tests pass — and 6 planted bugs got through anyway
+       6 proven escapes of 35 edits · Green (27 caught) · 4 of 9 claims drift · 1.6 s
+       1 further edit stayed green but is not proven to matter · 1 harmless rewrite
 ```
 
-Order is deliberate: the number, then the verdict in words, then the count that produced it,
-then the receipts. A judge who reads only the first line still gets the finding; a judge who
-reads the second line gets the mechanism.
+Order is deliberate: the number, then the verdict in words, then the sentence that *is* the
+argument (a fully green suite and six bugs), then the receipts. A judge who reads only the first
+line still gets the finding; a judge who reads the third line gets the mechanism.
+
+Below the card, a one-line strip of benchmark PRs (navigation, not content), then the matrix —
+which must start above 900 px at 1440×900 (it lands at 828) and within two viewport heights on a
+390×844 phone (1.6). The corpus aggregate and the weak/hardened pair live in the Benchmark
+section, because "34 of 336 across 7 repos" answers a question nobody has asked yet.
+
+## The four states
+
+The matrix is the signature object, so its grammar has to be exact:
+
+| state | colour | word | meaning |
+|---|---|---|---|
+| escaped | crimson | `ESCAPED` | proven: behaviour changed and the suite stayed green |
+| needs review | grey, 45° hatch, dashed | `REVIEW` | the suite stayed green, but the edit is not proven to matter |
+| harmless | paper, dotted | `SAME` | proven not to change behaviour |
+| caught | green | `CAUGHT` | the suite failed, as it should |
+
+Crimson is reserved for a proven escape and for nothing else. An unproven survivor painted red
+is a false accusation, and a judge who spots one stops trusting the rest of the page.
 
 ## The drill-down (the proof)
 

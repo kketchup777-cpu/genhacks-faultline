@@ -53,20 +53,19 @@
     </section>
 
     <div id="report" hidden>
-      <!-- a) trust score card -->
-      <section class="section" aria-labelledby="trust-title" style="margin-top:26px">
+      <!-- a) trust score card: ONE pull request -->
+      <section class="section" aria-labelledby="trust-title" style="margin-top:18px">
         <h2 class="visually-hidden" id="trust-title">Trust score</h2>
         <div class="hero" id="hero"></div>
       </section>
 
-      <!-- c) repo selector -->
-      <section class="section" aria-labelledby="repos-title">
-        <div class="section__head">
-          <h2 class="section__title" id="repos-title">Repositories</h2>
-          <span class="section__count" id="repos-count"></span>
-          <p class="section__note">Pick a repository to drive the kill matrix and the claim table.</p>
+      <!-- c) repo strip: one line, drives the matrix and the claim table -->
+      <section class="section section--tight" aria-labelledby="repos-title">
+        <h2 class="visually-hidden" id="repos-title">Benchmark pull requests</h2>
+        <div class="repos-strip">
+          <span class="repos-strip__label" id="repos-count"></span>
+          <div class="repos" id="repos" role="group" aria-label="Benchmark pull requests in this report"></div>
         </div>
-        <div class="repos" id="repos" role="group" aria-label="Repositories in this report"></div>
       </section>
 
       <!-- b) kill matrix -->
@@ -74,8 +73,10 @@
         <div class="section__head">
           <h2 class="section__title" id="matrix-title">Kill matrix</h2>
           <span class="section__count" id="matrix-count"></span>
-          <p class="section__note">Rows are functions and README claims in the selected repository. Columns are the six failure signatures. Select any filled cell for the diff.</p>
+          <p class="section__note">Rows are functions and README claims. Columns are the kinds of break. Select a filled cell for the diff.</p>
         </div>
+
+        <p class="matrix-verdict" id="matrix-verdict"></p>
 
         <div class="toolbar">
           <label class="field">
@@ -91,8 +92,6 @@
           </div>
           <p class="toolbar__hint" id="toolbar-hint"></p>
         </div>
-
-        <div class="brief" id="brief"></div>
 
         <p class="matrix-caption" id="matrix-caption"></p>
         <div class="matrix-wrap" id="matrix-wrap" tabindex="0" role="group" aria-label="Kill matrix, scrolls horizontally" aria-describedby="matrix-caption">
@@ -113,6 +112,13 @@
         </p>
 
         <div id="detail-host"></div>
+
+        <div class="brief" id="brief"></div>
+
+        <details class="howto" id="howto">
+          <summary>How to read this matrix</summary>
+          <div class="howto__body" id="howto-body"></div>
+        </details>
       </section>
 
       <!-- d) claim drift table -->
