@@ -1,0 +1,51 @@
+# Example only — NOT enabled on this repository.
+#
+# Copy this to .github/workflows/faultline.yml in a repository you want checked. It runs
+# Faultline on every pull request and fails the job when the trust score drops below a
+# threshold you choose. Nothing here needs a secret, a network call at run time, or a langauge
+# model: Faultline runs the PR's own tests against deliberately broken copies of the PR's code.
+name: faultline
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  trust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Faultline needs the whole tree to copy it; a shallow clone is fine.
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The project's OWN test dependencies. Faultline has none.
+      - run: pip install -e . && pip install pytest
+
+      - name: Check out Faultline
+        uses: actions/checkout@v4
+        with:
+          repository: kketchup777-cpu/genhacks-faultline
+          path: .faultline
+          fetch-depth: 1
+
+      - name: Trust score
+        run: |
+          PYTHONPATH=.faultline python -m faultline scan . \
+            --id "${{ github.event.repository.name }}" \
+            --test-cmd "python -m pytest -q" \
+            --out faultline-report \
+            --fail-under 80 \
+            --quiet
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: faultline-report
+          path: faultline-report/

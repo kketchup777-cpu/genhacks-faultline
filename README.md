@@ -99,6 +99,20 @@ python3 -m faultline scan path/to/your/repo --id my-pr \
 when it sees `pyproject.toml`/`conftest.py` and unittest otherwise. `--out` writes the same
 report schema the UI reads, so a scan of any repository can be opened in the matrix.
 
+### As a CI check
+
+`--fail-under` turns the score into an exit code, so it works as a gate:
+
+```bash
+python3 -m faultline scan . --test-cmd "python -m pytest -q" --fail-under 80
+# exit 0 when the trust score is at least 80, exit 1 otherwise
+```
+
+[`examples/github-action.yml`](examples/github-action.yml) is a copy-paste workflow that runs it
+on every pull request and uploads the report as an artifact. It is an example only — it is not
+enabled on this repository, because a workflow that mutates its own source on every push would
+make the commit history unreadable during judging.
+
 ### Field runs
 
 The benchmark fixtures are written for this project, so `scripts/field.sh` also runs the real
@@ -301,7 +315,7 @@ faultline/
   claim_drift.py         README + docstring claims vs constants, comparisons, argparse, doctests
   engine.py              per-repo pipeline, parallel across mutants
   report.py              trust score, headlines, report.json + report.js
-  cli.py                 scan / bench / claims / operators
+  cli.py                 scan (--test-cmd/--out/--fail-under) / bench / claims / operators
 benchmarks/corpus/       7 fixture PRs, each with auditable ground truth
 scripts/
   verify_corpus.py       fixture self-check (suite green, labels well-formed)
@@ -311,7 +325,11 @@ scripts/
   gate.py                fails the build when a threshold is missed
   compare_metrics.py     proves two runs produce identical metrics
   refresh_ground_truth.py regenerates labels from the current source, then verifies them
-tests/                   71 tests: mutator, the inject→run→prove→repair chain, claims, scoring
+  merge_metrics.py       folds the accuracy numbers into the report the UI reads
+  check_doc_numbers.py   fails the build when a doc quotes a number the tool disagrees with
+  field.sh               runs the real tool on public repos at pinned commits (needs network)
+examples/                 a copy-paste GitHub Action (not enabled here)
+tests/                   72 tests: mutator, the inject→run→prove→repair chain, claims, scoring
 ui/                      standalone static report (no build step, no network)
 docs/                    report schema, internal contracts, corpus authoring spec
 DESIGN.md                why the kill matrix looks the way it does

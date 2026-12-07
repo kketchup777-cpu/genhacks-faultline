@@ -281,3 +281,24 @@ class OracleHonestyTests(unittest.TestCase):
             import shutil
 
             shutil.rmtree(root, ignore_errors=True)
+
+
+class FailUnderTests(unittest.TestCase):
+    """`--fail-under` is the CI contract: a score below the threshold must exit non-zero."""
+
+    def test_exit_code_tracks_the_threshold(self) -> None:
+        from faultline import cli
+
+        fixture = Path(__file__).resolve().parent.parent / "benchmarks" / "corpus" / "billing-fees"
+        if not fixture.exists():
+            self.skipTest("corpus fixture missing")
+
+        below = cli.main([
+            "scan", str(fixture), "--quiet", "--jobs", "4", "--fail-under", "101",
+        ])
+        self.assertEqual(below, 1, "a threshold above any possible score must fail")
+
+        above = cli.main([
+            "scan", str(fixture), "--quiet", "--jobs", "4", "--fail-under", "0",
+        ])
+        self.assertEqual(above, 0, "a threshold of 0 must pass")

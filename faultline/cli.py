@@ -103,6 +103,15 @@ def cmd_scan(args: argparse.Namespace) -> int:
     _print_repo(section, verbose=not args.quiet)
     print(f"  time   : {human_seconds(elapsed)}")
     print("")
+    if args.fail_under is not None:
+        score = int(section.get("trust_score", 0))
+        if score < args.fail_under:
+            print(
+                f"faultline: trust score {score} is below --fail-under {args.fail_under}",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"faultline: trust score {score} meets --fail-under {args.fail_under}")
     return 0
 
 
@@ -174,6 +183,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--test-cmd",
         default=None,
         help='command that runs the repo\'s tests, e.g. --test-cmd "python -m pytest -q"',
+    )
+    scan.add_argument(
+        "--fail-under",
+        type=int,
+        default=None,
+        metavar="SCORE",
+        help="exit 1 when the trust score is below SCORE (use in CI)",
     )
     scan.add_argument(
         "--out",
