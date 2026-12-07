@@ -383,8 +383,18 @@ pre {
 
 .hero__chips {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+/* What the verdict word means, in the reader's terms, right under it. */
+.verdict__why {
+  margin: 0;
+  max-width: 26ch;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-mute);
 }
 
 .verdict {
@@ -2205,6 +2215,20 @@ code.inline-code {
 .chip-repo:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* The kind is the thing that distinguishes a pair of fixtures; it used to be only a dashed
+   border, which is invisible at a glance. */
+.chip-repo__kind {
+  font-size: 9.5px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: var(--ink-mute);
+}
+
+.chip-repo--hardened .chip-repo__kind {
+  color: var(--killed);
 }
 
 .chip-repo__name {

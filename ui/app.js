@@ -193,6 +193,21 @@
     });
   }
 
+  /* What the word above the fold actually means. Without this the report's loudest label is a
+     term the reader has to infer from a matrix they have not scrolled to yet. */
+  function verdictWhy(verdict) {
+    if (verdict === "FALSE GREEN") {
+      return "Green because the suite passes, false because bugs walk straight through it.";
+    }
+    if (verdict === "HARDENED") {
+      return "Every edit we can prove is a bug is caught by a test.";
+    }
+    if (verdict === "MOSTLY TESTED") {
+      return "Most edits are caught; the crimson cells are the gaps.";
+    }
+    return "";
+  }
+
   function verdictChip(verdict, small) {
     var label = verdict || "UNRATED";
     return h("span", {
@@ -337,7 +352,12 @@
         h("span", { class: "score__max", "aria-hidden": "true", text: "/100" })
       ),
       h("p", { class: "score__grade", text: s.grade ? "Grade " + s.grade : "No grade recorded" }),
-      h("div", { class: "hero__chips" }, verdictChip(s.verdict))
+      h(
+        "div",
+        { class: "hero__chips" },
+        verdictChip(s.verdict),
+        h("p", { class: "verdict__why", text: verdictWhy(s.verdict) })
+      )
     );
 
     // Line 2 is the argument in one sentence: the suite passes, and N bugs got through anyway.
@@ -484,6 +504,12 @@
           selectRepo(repo.id);
         }
       });
+      btn.appendChild(
+        h("span", {
+          class: "chip-repo__kind",
+          text: repo.kind === "hardened" ? "hardened" : "AI PR",
+        })
+      );
       btn.appendChild(
         h("span", { class: "chip-repo__name", text: shortTitle(repo.title || repo.id || "untitled") })
       );
