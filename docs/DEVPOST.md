@@ -39,7 +39,7 @@ Point Faultline at a Python project with a test suite:
 
 1. **It breaks the code on purpose.** It makes small, realistic edits to the source: flip a
    comparison, turn `and` into `or`, drop an `abs()` or a `min()` clamp, return early, move a
-   boundary by one. There are 16 kinds of edit in 4 groups. Each edit goes into its own
+   boundary by one. There are 17 kinds of edit in 4 groups. Each edit goes into its own
    throwaway copy of the project.
 2. **It runs the project's own tests against every broken copy.** If the tests fail, the break
    was caught. If they still pass, it *escaped*: that bug could ship with a green badge.
@@ -89,10 +89,10 @@ Results from `./eval.sh` (reproducible with `./eval.sh --check`):
 | measure | result |
 |---|---|
 | escape recall vs hand-labelled bugs | 0.944 (17 of 18) |
-| audited escape precision | 1.000 (32 of 32 tool-proven escapes re-applied and confirmed by an audit that shares no code with the mutator) |
+| audited escape precision | 1.000 (63 of 63 tool-proven escapes re-applied and confirmed by an audit that shares no code with the mutator) |
 | README drift precision / recall | 1.000 / 1.000 (10 of 10) |
 | correct verdict, weak vs hardened | 7 of 7 |
-| gap between lowest hardened and highest weak trust score | +20 points |
+| gap between lowest hardened and highest weak trust score | +19 points |
 | reporting every survivor, as plain mutation testing does | 34 of 90 are proven regressions |
 
 

@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from faultline import engine, mutator, report as report_mod
+from faultline import diffscope, engine, mutator, report as report_mod
 from faultline.util import human_seconds
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -33,6 +33,13 @@ def _print_repo(section: dict, verbose: bool) -> None:
         f"exit {section.get('suite', {}).get('exit_code')} — "
         f"{'green' if section.get('suite', {}).get('green') else 'red'}"
     )
+    scope = section.get("diff_scope")
+    if scope:
+        print(
+            f"  scope  : {scope['changed_lines']} changed lines in "
+            f"{len(scope['files'])} file(s) since {scope['base']} — "
+            f"{counts.get('mutants', 0)} mutants on them"
+        )
     print(
         f"  mutants: {counts.get('mutants', 0)} injected, {counts.get('killed', 0)} killed, "
         f"{counts.get('survived', 0)} survived, {counts.get('invalid', 0)} invalid"
@@ -83,12 +90,17 @@ def cmd_scan(args: argparse.Namespace) -> int:
         print(f"faultline: {target} is not a directory", file=sys.stderr)
         return 2
     started = time.perf_counter()
-    section = engine.analyze_path(
-        target,
-        repo_id=args.id,
-        jobs=args.jobs,
-        test_command=shlex.split(args.test_cmd) if args.test_cmd else None,
-    )
+    try:
+        section = engine.analyze_path(
+            target,
+            repo_id=args.id,
+            jobs=args.jobs,
+            test_command=shlex.split(args.test_cmd) if args.test_cmd else None,
+            base=args.base,
+        )
+    except diffscope.DiffScopeError as error:
+        print(f"faultline: {error}", file=sys.stderr)
+        return 2
     elapsed = time.perf_counter() - started
     if args.out:
         # A full report for a repo that has no faultline.json: same schema the UI reads.
@@ -183,6 +195,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--test-cmd",
         default=None,
         help='command that runs the repo\'s tests, e.g. --test-cmd "python -m pytest -q"',
+    )
+    scan.add_argument(
+        "--base",
+        default=None,
+        metavar="GIT_REF",
+        help="only mutate lines changed between GIT_REF and HEAD (for reviewing a PR)",
     )
     scan.add_argument(
         "--fail-under",

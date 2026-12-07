@@ -41,6 +41,7 @@ OPERATORS: tuple[str, ...] = (
     "continue_break_swap",
     "exception_swallow",
     "raise_to_pass",
+    "constant_rescale",
 )
 
 _OPERATOR_ORDER = {name: index for index, name in enumerate(OPERATORS)}
@@ -131,6 +132,11 @@ _OPERATOR_META: dict[str, dict[str, str]] = {
         "fault_class": "early_return",
         "label": "Turn a guard raise into pass",
         "description": "A validation that used to refuse now quietly continues.",
+    },
+    "constant_rescale": {
+        "fault_class": "threshold_flatten",
+        "label": "Change a tuning constant",
+        "description": "A module-level number is changed, the way a rushed PR changes a limit.",
     },
 }
 
@@ -354,6 +360,18 @@ class _Candidate:
         )
 
 
+def _rescaled(node: ast.Constant) -> str | None:
+    """A plausible wrong value for a numeric constant: double it, or shift it by one."""
+    value = node.value
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if value == 0:
+        return "1"
+    if isinstance(value, int):
+        return str(value * 2)
+    return repr(round(value * 2, 10))
+
+
 def _describe(operator: str, original: str, replacement: str) -> str:
     base = _OPERATOR_META[operator]["description"]
     flat_original = " ".join(original.split())
@@ -363,6 +381,39 @@ def _describe(operator: str, original: str, replacement: str) -> str:
     if len(flat_new) > 60:
         flat_new = flat_new[:57] + "..."
     return f"{base} (`{flat_original}` → `{flat_new}`)"
+
+
+# Module-level constants worth vandalising. This is deliberately narrow: a limit, cap, ceiling,
+# rate or threshold is the kind of number a rushed PR changes and a test should pin. Rescaling
+# every module constant (a display default, a CLI exit code) would pad the report with noise that
+# no reviewer would call a regression.
+_VANDALISABLE = re.compile(
+    r"(CAP|MAX|MIN|LIMIT|CEILING|FLOOR|THRESHOLD|BOUND|TOLERANCE|BUDGET|RATE|DELAY|TIMEOUT|QUOTA)",
+)
+
+_CONSTANT_STMT = (ast.Assign, ast.AnnAssign)
+
+
+def _module_constant(node: ast.stmt) -> tuple[str, ast.Constant] | None:
+    """(NAME, value node) when a top-level statement is `NAME = <number>`."""
+    if isinstance(node, ast.Assign):
+        targets, value = node.targets, node.value
+    elif isinstance(node, ast.AnnAssign):
+        targets, value = [node.target], node.value
+    else:
+        return None
+    if value is None or len(targets) != 1:
+        return None
+    target = targets[0]
+    if not isinstance(target, ast.Name) or not _CONSTANT_NAME.match(target.id):
+        return None
+    if not _VANDALISABLE.search(target.id):
+        return None
+    if not isinstance(value, ast.Constant) or isinstance(value.value, bool):
+        return None
+    if not isinstance(value.value, (int, float)):
+        return None
+    return target.id, value
 
 
 class _Collector(ast.NodeVisitor):
@@ -567,6 +618,34 @@ class _Collector(ast.NodeVisitor):
         start, end = self.splicer.span(node)
         self._add("continue_break_swap", start, end, "break", "continue", node.lineno)
 
+    def visit_Module(self, node: ast.Module) -> None:  # noqa: N802
+        # A PR that changes `FEE_CAP = 25.0` to 30.0 touches a bare constant. Without an operator
+        # for that shape, a diff-scoped run on such a PR would find nothing to break at all.
+        for stmt in node.body:
+            found = _module_constant(stmt)
+            if found is None:
+                continue
+            name, value = found
+            start, end = self.splicer.span(value)
+            original = self.splicer.text(value)
+            rewritten = _rescaled(value)
+            if rewritten is None:
+                continue
+            self.candidates.append(
+                _Candidate(
+                    operator="constant_rescale",
+                    fault_class="threshold_flatten",
+                    function="<module>",
+                    lineno=stmt.lineno,
+                    start=start,
+                    end=end,
+                    new_text=rewritten,
+                    description=_describe("constant_rescale", original, rewritten),
+                    original=original,
+                )
+            )
+        self.generic_visit(node)
+
     def visit_Assign(self, node: ast.Assign) -> None:  # noqa: N802
         # A boolean module flag such as `STRICT_MODE = True` is a threshold in disguise.
         if len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
@@ -750,8 +829,14 @@ def generate_mutants(
     ),
     max_per_function: int = 6,
     max_total: int = 60,
+    only_lines: dict[str, set[int]] | None = None,
 ) -> list[Mutant]:
-    """Generate every valid mutant for a repo, in a stable order."""
+    """Generate every valid mutant for a repo, in a stable order.
+
+    ``only_lines`` restricts mutation to specific line numbers per repo-relative posix path
+    (``{"pkg/fees.py": {27, 31}}``). That is how ``scan --base`` breaks only the lines a pull
+    request changed: the candidate must sit on a changed line.
+    """
     repo_root = Path(repo_root)
     shadowed = detect_mock_shadowing(repo_root)
     mutants: list[Mutant] = []
@@ -759,6 +844,10 @@ def generate_mutants(
 
     for path in _iter_sources(repo_root, source_globs, exclude_dirs):
         relpath = relpath_of(path, repo_root)
+        in_scope = only_lines.get(relpath) if only_lines is not None else None
+        if only_lines is not None and not in_scope:
+            # Not touched by this diff: nothing here to review.
+            continue
         try:
             source = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
@@ -778,6 +867,8 @@ def generate_mutants(
         dotted_module = _module_name(relpath)
         counter = 0
         for candidate in candidates:
+            if in_scope is not None and candidate.lineno not in in_scope:
+                continue
             key = (relpath, candidate.function)
             if per_function.get(key, 0) >= max_per_function:
                 continue

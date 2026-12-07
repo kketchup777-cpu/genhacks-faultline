@@ -10,8 +10,8 @@ is not compiled, and it writes the test that pins down each escaped behaviour �
 that it passes on the original and fails on the broken copy.
 
 ```
- 336 mutants injected across 7 AI-written PRs   →  273 caught  →  63 escaped the suite
-  63 survivors probed against concrete inputs    →  32 proven regressions  →  8 harmless rewrites
+ 358 mutants injected across 7 AI-written PRs   →  279 caught  →  79 escaped the suite
+  79 survivors probed against concrete inputs    →  41 proven regressions  →  16 harmless rewrites
   73 README claims cross-checked                 →  10 drift from the code
   all 34 claimed escapes re-applied by an independent audit  →  precision 1.000
 ```
@@ -37,7 +37,7 @@ behaviour:
 And separately, the PR description says *"late fees are capped at $250"* while `FEE_CAP = 25.00`.
 Nothing fails. Every reviewer reads the prose and approves the diff.
 
-Sixteen mutation operators across four fault classes, plus the README check, are what Faultline
+Seventeen mutation operators across four fault classes, plus the README check, are what Faultline
 adds to that question.
 
 Mutation testing has existed for decades, and it does answer "do the tests notice a change?".
@@ -93,25 +93,64 @@ Point it at your own repo (anything with a Python test suite):
 python3 -m faultline scan path/to/your/repo --id my-pr \
     --test-cmd "python -m pytest -q" \
     --out ui/my-pr            # full report.json + report.js for the UI
+
+python3 -m faultline scan . --base origin/main   # review a PR: only its changed lines
 ```
 
 `--test-cmd` takes the command the project already uses; without it, Faultline guesses pytest
 when it sees `pyproject.toml`/`conftest.py` and unittest otherwise. `--out` writes the same
 report schema the UI reads, so a scan of any repository can be opened in the matrix.
 
-### As a CI check
+### Use it on your PR
 
-`--fail-under` turns the score into an exit code, so it works as a gate:
+Mutating a whole repository answers "has this project been tested for years?". A reviewer needs
+"is *this diff* guarded?", which is what `--base` is for:
 
 ```bash
-python3 -m faultline scan . --test-cmd "python -m pytest -q" --fail-under 80
+python3 -m faultline scan . --base origin/main --test-cmd "python -m pytest -q"
+```
+
+Faultline runs `git diff -U0 origin/main...HEAD`, keeps the **new side** of every hunk, and
+breaks only those lines. Output leads with what it scoped to:
+
+```
+  scope  : 1 changed lines in 1 file(s) since origin/main — 1 mutants on them
+  mutants: 1 injected, 0 killed, 1 survived, 0 invalid
+  escaped: 1 proven regressions, 0 equivalent rewrites ruled out
+  ...
+          -FEE_CAP = 40.00
+          +FEE_CAP = 80.0
+          proof: FEE_CAP: original 40.0 → broken 80.0
+```
+
+Why the scope matters, measured on a one-line PR that bumps `FEE_CAP = 25.00` to `40.00` in the
+`billing-fees` fixture: a whole-repo run injects 40 mutants; the same run with `--base HEAD~1`
+injects **1** mutant, on the changed constant, and reports **1** proven escape — the statement the
+PR actually changed and no test pins.
+
+Three honest limits:
+
+- Only the **new** side of a diff can be mutated. A PR that deletes a guard leaves nothing for
+  Faultline to break on that line; deleting a `raise` shows up only as a claim-drift finding.
+- A rename or a pure move is not followed: the new path is treated as added, so every line of it
+  is in scope. That is deliberate — it over-reports rather than silently under-reports.
+- If the base ref cannot be resolved, `scan` exits 2 with the reason. It never silently falls
+  back to whole-repo mutation, because quietly doing more work is how a review tool loses trust.
+
+#### As a CI gate
+
+`--fail-under` turns the score into an exit code:
+
+```bash
+python3 -m faultline scan . --base origin/main \
+    --test-cmd "python -m pytest -q" --fail-under 80
 # exit 0 when the trust score is at least 80, exit 1 otherwise
 ```
 
-[`examples/github-action.yml`](examples/github-action.yml) is a copy-paste workflow that runs it
-on every pull request and uploads the report as an artifact. It is an example only — it is not
-enabled on this repository, because a workflow that mutates its own source on every push would
-make the commit history unreadable during judging.
+[`examples/github-action.yml`](examples/github-action.yml) is a copy-paste workflow that does
+exactly that on every pull request and uploads the report as an artifact. It is an example only —
+it is not enabled on this repository, because a workflow that mutates its own source on every
+push would make the commit history unreadable during judging.
 
 ### Field runs
 
@@ -177,7 +216,7 @@ longer caps anything."*
 ## How it works
 
 ```
-faultline/mutator.py     AST sabotage: 16 operators, 4 fault classes, deterministic order
+faultline/mutator.py     AST sabotage: 17 operators, 4 fault classes, deterministic order
 faultline/runner.py      one throw-away copy per mutant, wall-clock timeout, kill/survive/invalid
 faultline/oracle.py      differential probing: is the survivor a real bug or an equivalent rewrite?
 faultline/countertest.py synthesise → execute on pristine (must pass) → execute on mutant (must fail)
@@ -212,13 +251,13 @@ false-green) and **hardened** (same feature, genuinely tested) pairs:
 
 | fixture | kind | what it is | suite | trust | verdict |
 |---|---|---|---:|---:|---|
-| `billing-fees` | weak | invoice late fees; `abs()` hides the sign, the cap is 10x smaller than documented | 13 green | 75 | FALSE GREEN |
-| `billing-fees-hardened` | hardened | same feature; sign, cap and one-cent boundary pinned | 14 green | 100 | HARDENED |
-| `drone-guard` | weak | wind + gust abort gate; the gust spread is computed backwards | 13 green | 60 | FALSE GREEN |
+| `billing-fees` | weak | invoice late fees; `abs()` hides the sign, the cap is 10x smaller than documented | 13 green | 71 | FALSE GREEN |
+| `billing-fees-hardened` | hardened | same feature; sign, cap and one-cent boundary pinned | 14 green | 96 | HARDENED |
+| `drone-guard` | weak | wind + gust abort gate; the gust spread is computed backwards | 13 green | 58 | FALSE GREEN |
 | `drone-guard-hardened` | hardened | same gate; exact decisions at and around each limit | 13 green | 100 | HARDENED |
-| `queue-retry` | weak | retry/backoff; cap dropped, attempt boundary off by one | 12 green | 80 | FALSE GREEN |
+| `queue-retry` | weak | retry/backoff; cap dropped, attempt boundary off by one | 12 green | 77 | FALSE GREEN |
 | `queue-retry-hardened` | hardened | same policy; `MAX_ATTEMPTS ± 1` and the cap covered | 15 green | 100 | HARDENED |
-| `ledger-balance` | weak | double-entry posting; a guard raise turned into `pass` | 12 green | 77 | FALSE GREEN |
+| `ledger-balance` | weak | double-entry posting; a guard raise turned into `pass` | 12 green | 73 | FALSE GREEN |
 
 Ground truth is written by hand *before* the tool runs, and then **audited** rather than
 trusted: `scripts/verify_gt_escapes.py` re-applies each labelled edit with plain text
@@ -228,13 +267,13 @@ the tool claims and confirms it with its own probe grid, so precision is measure
 
 | metric | value | how it is measured |
 |---|---:|---|
-| escape precision | **1.000** | all 32 claimed escapes confirmed by the independent audit |
+| escape precision | **1.000** | all 63 claimed escapes confirmed by the independent audit |
 | escape recall | **0.944** | 17/18 labelled signature bugs found |
 | claim-drift precision | **1.000** | 10/10 flagged README claims really drift |
 | claim-drift recall | **1.000** | 10/10 labelled drifts flagged |
 | repo verdict accuracy | **1.000** | all 7 fixtures land on the right verdict |
-| trust separation | **+20** | lowest hardened (100) above highest weak (80) |
-| runtime | **~11 s** | 336 mutants at 6 jobs, whole gate under 30 s |
+| trust separation | **+19** | lowest hardened (96) above highest weak (77) |
+| runtime | **~14 s** | 358 mutants at 6 jobs, whole gate under 30 s |
 
 `scripts/gate.py` fails the build if precision drops below 0.95, recall below 0.80, or the
 weak/hardened fixtures stop separating, and `scripts/check_doc_numbers.py` fails it if any number
@@ -308,14 +347,15 @@ no Fall 2026 hackathon code was carried over.
 ```
 eval.sh                  the one command that produces every number above
 faultline/
-  mutator.py             AST sabotage: 16 operators across 4 fault classes, deterministic order
+  mutator.py             AST sabotage: 17 operators across 4 fault classes, deterministic order
   runner.py              one throw-away copy per mutant, timeout, kill/survive/invalid/timeout
   oracle.py              differential probing: real regression or equivalent rewrite?
   countertest.py         synthesise → run on pristine (must pass) → run on mutant (must fail)
   claim_drift.py         README + docstring claims vs constants, comparisons, argparse, doctests
   engine.py              per-repo pipeline, parallel across mutants
   report.py              trust score, headlines, report.json + report.js
-  cli.py                 scan (--test-cmd/--out/--fail-under) / bench / claims / operators
+  diffscope.py           git diff -U0 -> the changed lines a review should focus on
+  cli.py                 scan (--base/--test-cmd/--out/--fail-under) / bench / claims / operators
 benchmarks/corpus/       7 fixture PRs, each with auditable ground truth
 scripts/
   verify_corpus.py       fixture self-check (suite green, labels well-formed)
@@ -329,7 +369,7 @@ scripts/
   check_doc_numbers.py   fails the build when a doc quotes a number the tool disagrees with
   field.sh               runs the real tool on public repos at pinned commits (needs network)
 examples/                 a copy-paste GitHub Action (not enabled here)
-tests/                   72 tests: mutator, the inject→run→prove→repair chain, claims, scoring
+tests/                   80 tests: mutator, the inject→run→prove→repair chain, claims, scoring
 ui/                      standalone static report (no build step, no network)
 docs/                    report schema, internal contracts, corpus authoring spec
 DESIGN.md                why the kill matrix looks the way it does

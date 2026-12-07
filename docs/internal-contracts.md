@@ -53,7 +53,7 @@ def list_operators() -> list[dict]   # {"id","fault_class","label","description"
 def detect_mock_shadowing(repo_root: Path) -> set[str]  # {"billing.fees.late_fee", ...}
 ```
 
-Operators (16, deterministic order, no randomness). Commutative rewrites (`a + b` -> `b + a`) are
+Operators (17, deterministic order, no randomness). Commutative rewrites (`a + b` -> `b + a`) are
 deliberately absent: they only produce equivalent mutants and waste probe budget:
 
 | operator | fault_class | change |
@@ -74,6 +74,7 @@ deliberately absent: they only produce equivalent mutants and waste probe budget
 | `continue_break_swap` | early_return | `break` <-> `continue` |
 | `exception_swallow` | early_return | except-handler body (raise/log) -> `pass` |
 | `raise_to_pass` | early_return | a bare `raise <Exc>(...)` guard -> `pass` |
+| `constant_rescale` | threshold_flatten | module-level `NAME = <number>` -> a doubled value |
 
 Rules: never mutate a file under `exclude_dirs`; never emit a mutant whose source equals the
 original; skip module-level `if __name__` blocks; keep mutations syntactically valid

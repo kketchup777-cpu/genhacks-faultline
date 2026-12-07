@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -117,6 +118,25 @@ for sample_index, args in enumerate(payload):
         entry["error"] = f"{type(error).__name__}: {error}"[:200]
     results.append(entry)
 print(json.dumps({"results": results}))
+"""
+
+# Reading a module-level constant is a different question from calling a function: import the
+# module and look the name up. Used for `<module>` mutants such as a changed FEE_CAP.
+_PROBE_ATTR_RE = r"""
+import importlib, json, sys
+root, module_name, attribute = sys.argv[1], sys.argv[2], sys.argv[3]
+sys.path.insert(0, root)
+try:
+    module = importlib.import_module(module_name)
+except BaseException as error:
+    print(json.dumps({"import_error": f"{type(error).__name__}: {error}"}))
+    raise SystemExit(0)
+try:
+    value = getattr(module, attribute)
+except BaseException as error:
+    print(json.dumps({"results": [{"ok": False, "error": type(error).__name__}]}))
+    raise SystemExit(0)
+print(json.dumps({"results": [{"ok": True, "repr": repr(value), "type": type(value).__name__}]}))
 """
 
 # Negative values are deliberately part of every numeric grid: a sign bug is invisible
@@ -288,6 +308,48 @@ def _function_spec(
     if module.endswith(".__init__"):
         module = module[: -len(".__init__")]
     return params, module
+
+
+_DIFF_ATTR = re.compile(r"^[-+]\s*([A-Z][A-Z0-9_]{2,})\s*=", re.MULTILINE)
+
+
+def _dotted_module(relpath: str) -> str:
+    """`pkg/fees.py` -> `pkg.fees`; `pkg/__init__.py` -> `pkg`."""
+    module = relpath.replace("/", ".")
+    if module.endswith(".py"):
+        module = module[:-3]
+    if module.endswith(".__init__"):
+        module = module[: -len(".__init__")]
+    return module
+
+
+def module_attribute(mutant: "Mutant") -> str | None:
+    """The module-level name a `<module>` mutant changed, read from its own diff."""
+    names = _DIFF_ATTR.findall(mutant.diff or "")
+    unique = list(dict.fromkeys(names))
+    return unique[0] if len(unique) == 1 else None
+
+
+def _run_attribute_probe(root: Path, module: str, attribute: str, timeout: float) -> dict:
+    try:
+        completed = subprocess.run(
+            [python_executable(), "-c", _PROBE_ATTR_RE, str(root), module, attribute],
+            cwd=str(root),
+            env=child_env(root),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return {"error": "could not run"}
+    for line in reversed(completed.stdout.strip().splitlines()):
+        try:
+            return json.loads(line)
+        except json.JSONDecodeError:
+            continue
+    return {"error": "no output"}
 
 
 def _test_literals(repo_root: Path, function: str) -> list[list[object]]:
@@ -593,7 +655,19 @@ def evaluate(
     repo_root = Path(repo_root)
     key = (mutant.relpath, mutant.function)
     cached = probe_cache.get(key)
-    if cached is None:
+    if cached is None and mutant.function == "<module>":
+        attribute = module_attribute(mutant)
+        module = _dotted_module(mutant.relpath)
+        if not attribute:
+            probe_cache[key] = {"probes": [], "module": module, "baseline": {"error": "no attribute"}}
+            return Evidence(
+                status="unproven",
+                reason="the edit is at module level and no single constant could be identified to read",
+            )
+        baseline = _run_attribute_probe(repo_root, module, attribute, timeout)
+        cached = {"probes": [attribute], "module": module, "baseline": baseline, "attribute": attribute}
+        probe_cache[key] = cached
+    elif cached is None:
         spec = _function_spec(repo_root, mutant.relpath, mutant.function, allow_method=True)
         if spec is None:
             probe_cache[key] = {"probes": [], "module": "", "baseline": {"error": "no spec"}}
@@ -611,6 +685,8 @@ def evaluate(
     probes = cached["probes"]
     module = cached["module"]
     baseline = cached["baseline"]
+    if cached.get("attribute"):
+        return _evaluate_attribute(repo_root, mutant, cached, timeout)
     if not probes:
         return Evidence(status="unproven", reason="no deterministic probe could be built for this function")
     if "error" in baseline:
@@ -706,6 +782,61 @@ def evaluate(
         status="unproven",
         probes=len(probes),
         reason=f"only {len(probes)} probes and no divergence — not enough evidence",
+    )
+
+
+def _evaluate_attribute(
+    repo_root: Path, mutant: "Mutant", cached: dict, timeout: float
+) -> Evidence:
+    """Prove a module-level constant changed, by reading it from both copies."""
+    attribute = cached["attribute"]
+    baseline = cached["baseline"]
+    if "error" in baseline:
+        return Evidence(
+            status="unproven",
+            probes=1,
+            reason=f"could not import the module to read {attribute} ({baseline['error']})",
+        )
+    sandbox_root = _materialize_mutant(repo_root, mutant)
+    try:
+        mutated = _run_attribute_probe(sandbox_root, cached["module"], attribute, timeout)
+    finally:
+        import shutil
+
+        shutil.rmtree(sandbox_root.parent, ignore_errors=True)
+    if "error" in mutated:
+        return Evidence(
+            status="unproven", probes=1, reason=f"could not read {attribute} from the broken copy"
+        )
+    original_entry = (baseline.get("results") or [{}])[0]
+    mutated_entry = (mutated.get("results") or [{}])[0]
+    calculated = Evidence(
+        status="real" if original_entry.get("repr") != mutated_entry.get("repr") else "equivalent",
+        probes=1,
+        divergences=(
+            [
+                {
+                    "args": [attribute],
+                    "expected": original_entry.get("repr"),
+                    "actual": mutated_entry.get("repr"),
+                    "kind": _kind_of(original_entry),
+                    "kind_actual": _kind_of(mutated_entry),
+                }
+            ]
+            if original_entry.get("repr") != mutated_entry.get("repr")
+            else []
+        ),
+    )
+    if calculated.status == "real":
+        divergence = calculated.divergences[0]
+        calculated.reason = (
+            f"{attribute}: original {divergence['expected']} → broken {divergence['actual']}"
+        )
+        return calculated
+    return Evidence(
+        status="equivalent",
+        probes=1,
+        reason=f"{attribute} is unchanged in the broken copy — the edit is unreachable at import time",
     )
 
 

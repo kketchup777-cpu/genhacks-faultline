@@ -17,8 +17,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Faultline needs the whole tree to copy it; a shallow clone is fine.
-          fetch-depth: 1
+          # --base needs the base branch, so a shallow single-commit clone is not enough.
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -34,10 +34,17 @@ jobs:
           path: .faultline
           fetch-depth: 1
 
-      - name: Trust score
+      - name: Trust score for this diff
+        env:
+          # ${{ github.base_ref }} is the PR target branch (e.g. main).
+          BASE: origin/${{ github.base_ref }}
         run: |
+          # --base restricts mutation to the lines this PR changed, so the score answers
+          # "is this diff guarded?", not "has this project been well tested for years?".
+          REF="${BASE:-origin/main}"
           PYTHONPATH=.faultline python -m faultline scan . \
             --id "${{ github.event.repository.name }}" \
+            --base "$REF" \
             --test-cmd "python -m pytest -q" \
             --out faultline-report \
             --fail-under 80 \

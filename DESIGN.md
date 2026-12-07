@@ -57,11 +57,11 @@ Rules:
 One pull request, not a corpus average. Live capture from `benchmarks/corpus/billing-fees`:
 
 ```
-       75 / 100   C              FALSE GREEN
-       AI PR #214 — 'clamp overdue fees with abs() so the ledger cannot drift' · weak
-       13 of 13 tests pass — and 6 planted bugs got through anyway
-       6 proven escapes of 35 edits · Green (27 caught) · 4 of 9 claims drift · 1.6 s
-       1 further edit stayed green but is not proven to matter · 1 harmless rewrite
+       58 / 100   F              FALSE GREEN
+       AI PR #88 — 'add a wind and gust abort gate to the pre-flight checklist' · weak
+       13 of 13 tests pass — and 14 planted bugs got through anyway
+       14 proven escapes of 47 edits · Green (23 caught) · 2 of 9 claims drift · 3.3 s
+       7 further edits stayed green but are not proven to matter · 3 harmless rewrites
 ```
 
 Order is deliberate: the number, then the verdict in words, then the sentence that *is* the

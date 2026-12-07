@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from faultline import claim_drift, countertest, mutator, oracle, report, runner
+from faultline import claim_drift, countertest, diffscope, mutator, oracle, report, runner
 from faultline.util import FAULT_CLASSES, materialize, sanitize, sanitize_command
 
 TEST_TIMEOUT = 90.0
@@ -85,14 +85,29 @@ def _record(result: runner.MutantResult, evidence: oracle.Evidence | None = None
     return entry
 
 
-def analyze_repo(spec: RepoSpec, *, jobs: int = 8, countertests: bool = True) -> dict:
-    """Run the whole Faultline pipeline against one fixture."""
+def analyze_repo(
+    spec: RepoSpec,
+    *,
+    jobs: int = 8,
+    countertests: bool = True,
+    scope: "diffscope.DiffScope | None" = None,
+) -> dict:
+    """Run the whole Faultline pipeline against one fixture.
+
+    ``scope`` restricts mutation to the lines a diff touched (``scan --base``); without it the
+    whole repository is mutated, which is what the benchmark does.
+    """
     started = time.perf_counter()
     repo_root = spec.path
     command = materialize(spec.test_command)
 
     suite = runner.baseline_suite(repo_root, spec.test_command, timeout=TEST_TIMEOUT)
-    mutants = mutator.generate_mutants(spec.id, repo_root)
+    mutants = mutator.generate_mutants(
+        spec.id,
+        repo_root,
+        max_total=60 if scope is None else 400,
+        only_lines=scope.lines if scope is not None else None,
+    )
     results = runner.run_mutants(
         repo_root, mutants, spec.test_command, jobs=jobs, timeout=MUTANT_TIMEOUT
     )
@@ -161,6 +176,7 @@ def analyze_repo(spec: RepoSpec, *, jobs: int = 8, countertests: bool = True) ->
         },
         "runtime_seconds": round(time.perf_counter() - started, 3),
         "expected_verdict": spec.expected_verdict,
+        "diff_scope": scope.to_dict() if scope is not None else None,
         "domain": spec.meta.get("domain", ""),
         "fault_classes": {
             name: sum(1 for entry in failures if entry.get("fault_class") == name)
@@ -197,6 +213,7 @@ def analyze_path(
     repo_id: str | None = None,
     jobs: int = 8,
     test_command: list[str] | None = None,
+    base: str | None = None,
 ) -> dict:
     """Ad-hoc analysis of a repo that has no ``faultline.json`` (used by the CLI)."""
     repo_root = Path(repo_root)
@@ -221,7 +238,8 @@ def analyze_path(
         path=repo_root,
         meta=meta,
     )
-    return analyze_repo(spec, jobs=jobs)
+    scope = diffscope.changed_lines(repo_root, base) if base else None
+    return analyze_repo(spec, jobs=jobs, scope=scope)
 
 
 def _guess_command(repo_root: Path) -> list[str]:

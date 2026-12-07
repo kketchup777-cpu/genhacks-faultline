@@ -126,9 +126,32 @@ class Checker:
             return True
         return False
 
-    def expect_phrase(self, doc: str, pattern: str, expected: float, what: str) -> None:
-        """Every match of ``pattern`` (group 1 = the number) must equal ``expected``."""
+    def prose(self, doc: str) -> str:
+        """The doc with fenced code blocks blanked out.
+
+        A fenced block is an example: the PR walkthrough in the README shows a *single-repo*
+        diff-scoped run (1 mutant), so its numbers legitimately differ from the corpus totals
+        this checker enforces. Line counting is preserved so messages still point at the
+        right place.
+        """
         text = self.text(doc)
+        if not text:
+            return ""
+        out: list[str] = []
+        in_fence = False
+        for line in text.splitlines(keepends=True):
+            if line.lstrip().startswith("```"):
+                in_fence = not in_fence
+                out.append("\n" if line.endswith("\n") else "")
+                continue
+            out.append("\n" if in_fence and line.endswith("\n") else ("" if in_fence else line))
+        return "".join(out)
+
+    def expect_phrase(
+        self, doc: str, pattern: str, expected: float, what: str, *, in_prose: bool = False
+    ) -> None:
+        """Every match of ``pattern`` (group 1 = the number) must equal ``expected``."""
+        text = self.prose(doc) if in_prose else self.text(doc)
         if not text:
             return
         matches = list(re.finditer(pattern, text, re.IGNORECASE | re.MULTILINE))
@@ -176,28 +199,28 @@ def check(values: dict, suite_tests: int | None) -> Checker:
 
     # -- escape counts ---------------------------------------------------------------
     for doc in ("README.md", "BENCHMARK.md", "docs/DEVPOST.md"):
-        checker.expect_phrase(doc, r"\b(\d{1,3})\s+(?:mutants\s+)?injected\b", v["mutants"], "the mutant count")
-        checker.expect_phrase(doc, r"(\d{1,3})\s+mutants\s+injected\b", v["mutants"], "the mutant count")
-        checker.expect_phrase(doc, r"(\d{1,3})\s+proven (?:behavioural )?regressions", v["real_escapes"], "the proven-escape count")
-        checker.expect_phrase(doc, r"(\d{1,3})\s+(?:proven )?escapes\b", v["real_escapes"], "the proven-escape count")
-        checker.expect_phrase(doc, r"(\d{1,3})\s+equivalent (?:rewrites|mutants)", v["equivalent"], "the equivalent-rewrite count")
+        checker.expect_phrase(doc, r"\b(\d{1,3})\s+(?:mutants\s+)?injected\b", v["mutants"], "the mutant count", in_prose=True)
+        checker.expect_phrase(doc, r"(\d{1,3})\s+mutants\s+injected\b", v["mutants"], "the mutant count", in_prose=True)
+        checker.expect_phrase(doc, r"(\d{1,3})\s+proven (?:behavioural )?regressions", v["real_escapes"], "the proven-escape count", in_prose=True)
+        checker.expect_phrase(doc, r"(\d{1,3})\s+(?:proven )?escapes\b", v["real_escapes"], "the proven-escape count", in_prose=True)
+        checker.expect_phrase(doc, r"(\d{1,3})\s+equivalent (?:rewrites|mutants)", v["equivalent"], "the equivalent-rewrite count", in_prose=True)
 
     # -- accuracy numbers ------------------------------------------------------------
-    checker.expect_phrase("README.md", r"escape precision\s*\|\s*\*\*([\d.]+)\*\*", v["escape_precision"], "escape precision")
-    checker.expect_phrase("README.md", r"escape recall\s*\|\s*\*\*([\d.]+)\*\*", v["escape_recall"], "escape recall")
-    checker.expect_phrase("README.md", r"claim-drift precision\s*\|\s*\*\*([\d.]+)\*\*", v["claim_precision"], "claim-drift precision")
-    checker.expect_phrase("README.md", r"claim-drift recall\s*\|\s*\*\*([\d.]+)\*\*", v["claim_recall"], "claim-drift recall")
-    checker.expect_phrase("README.md", r"repo verdict accuracy\s*\|\s*\*\*([\d.]+)\*\*", v["verdict_accuracy"], "verdict accuracy")
-    checker.expect_phrase("BENCHMARK.md", r"escape precision \|\s*\*\*([\d.]+)\*\*", v["escape_precision"], "escape precision")
-    checker.expect_phrase("BENCHMARK.md", r"escape recall \|\s*\*\*([\d.]+)\*\*", v["escape_recall"], "escape recall")
-    checker.expect_phrase("docs/DEVPOST.md", r"escape recall vs hand-labelled bugs \|\s*([\d.]+)", v["escape_recall"], "escape recall")
-    checker.expect_phrase("docs/DEVPOST.md", r"README drift precision / recall \|\s*([\d.]+)", v["claim_precision"], "claim precision")
-    checker.expect_phrase("docs/DEVPOST.md", r"README drift precision / recall \|\s*[\d.]+ / ([\d.]+)", v["claim_recall"], "claim recall")
+    checker.expect_phrase("README.md", r"escape precision\s*\|\s*\*\*([\d.]+)\*\*", v["escape_precision"], "escape precision", in_prose=True)
+    checker.expect_phrase("README.md", r"escape recall\s*\|\s*\*\*([\d.]+)\*\*", v["escape_recall"], "escape recall", in_prose=True)
+    checker.expect_phrase("README.md", r"claim-drift precision\s*\|\s*\*\*([\d.]+)\*\*", v["claim_precision"], "claim-drift precision", in_prose=True)
+    checker.expect_phrase("README.md", r"claim-drift recall\s*\|\s*\*\*([\d.]+)\*\*", v["claim_recall"], "claim-drift recall", in_prose=True)
+    checker.expect_phrase("README.md", r"repo verdict accuracy\s*\|\s*\*\*([\d.]+)\*\*", v["verdict_accuracy"], "verdict accuracy", in_prose=True)
+    checker.expect_phrase("BENCHMARK.md", r"escape precision \|\s*\*\*([\d.]+)\*\*", v["escape_precision"], "escape precision", in_prose=True)
+    checker.expect_phrase("BENCHMARK.md", r"escape recall \|\s*\*\*([\d.]+)\*\*", v["escape_recall"], "escape recall", in_prose=True)
+    checker.expect_phrase("docs/DEVPOST.md", r"escape recall vs hand-labelled bugs \|\s*([\d.]+)", v["escape_recall"], "escape recall", in_prose=True)
+    checker.expect_phrase("docs/DEVPOST.md", r"README drift precision / recall \|\s*([\d.]+)", v["claim_precision"], "claim precision", in_prose=True)
+    checker.expect_phrase("docs/DEVPOST.md", r"README drift precision / recall \|\s*[\d.]+ / ([\d.]+)", v["claim_recall"], "claim recall", in_prose=True)
 
     # -- trust separation ------------------------------------------------------------
-    checker.expect_phrase("README.md", r"trust separation\s*\|\s*\*\*\+?(\d+)\*\*", v["gap"], "the trust-score gap")
-    checker.expect_phrase("BENCHMARK.md", r"trust separation \|\s*\*\*\+?(\d+)\*\*", v["gap"], "the trust-score gap")
-    checker.expect_phrase("docs/DEVPOST.md", r"gap between lowest hardened and highest weak trust score \|\s*\+(\d+)", v["gap"], "the trust-score gap")
+    checker.expect_phrase("README.md", r"trust separation\s*\|\s*\*\*\+?(\d+)\*\*", v["gap"], "the trust-score gap", in_prose=True)
+    checker.expect_phrase("BENCHMARK.md", r"trust separation \|\s*\*\*\+?(\d+)\*\*", v["gap"], "the trust-score gap", in_prose=True)
+    checker.expect_phrase("docs/DEVPOST.md", r"gap between lowest hardened and highest weak trust score \|\s*\+(\d+)", v["gap"], "the trust-score gap", in_prose=True)
 
     # -- the count line at the top of the README --------------------------------------
     top = checker.text("README.md")
@@ -210,7 +233,7 @@ def check(values: dict, suite_tests: int | None) -> Checker:
             ("claims drift", r"(\d{1,3}) drift from the code", "claims_drifted"),
             ("claims cross-checked", r"(\d{1,3}) README claims cross-checked", "claims_total"),
         ):
-            checker.expect_phrase("README.md", pattern, v[key], name)
+            checker.expect_phrase("README.md", pattern, v[key], name, in_prose=True)
 
     # -- per-fixture table rows ------------------------------------------------------
     for section in v["weak_sections"] + v["hardened_sections"]:
@@ -233,15 +256,15 @@ def check(values: dict, suite_tests: int | None) -> Checker:
                 )
 
     # -- claims drift count -----------------------------------------------------------
-    checker.expect_phrase("README.md", r"(\d{1,3})\s+(?:README claims )?drift from the code", v["claims_drifted"], "drifted claims")
-    checker.expect_phrase("BENCHMARK.md", r"(\d{1,3}) of (\d{1,3}) README claims drifted", v["claims_drifted"], "drifted claims")
+    checker.expect_phrase("README.md", r"(\d{1,3})\s+(?:README claims )?drift from the code", v["claims_drifted"], "drifted claims", in_prose=True)
+    checker.expect_phrase("BENCHMARK.md", r"(\d{1,3}) of (\d{1,3}) README claims drifted", v["claims_drifted"], "drifted claims", in_prose=True)
 
     # -- the tool's own suite ---------------------------------------------------------
     if suite_tests:
         v["tests"] = suite_tests
-        checker.expect_phrase("README.md", r"(\d{2,4})\s+tests?:", suite_tests, "the tool's own test count")
-        checker.expect_phrase("README.md", r"\((\d{2,4})\s+tests\)", suite_tests, "the tool's own test count")
-        checker.expect_phrase("BENCHMARK.md", r"Faultline's own suite \((\d{2,4}) tests\)", suite_tests, "the tool's own test count")
+        checker.expect_phrase("README.md", r"(\d{2,4})\s+tests?:", suite_tests, "the tool's own test count", in_prose=True)
+        checker.expect_phrase("README.md", r"\((\d{2,4})\s+tests\)", suite_tests, "the tool's own test count", in_prose=True)
+        checker.expect_phrase("BENCHMARK.md", r"Faultline's own suite \((\d{2,4}) tests\)", suite_tests, "the tool's own test count", in_prose=True)
 
     # -- stale statements the review called out ---------------------------------------
     checker.expect_absent("README.md", r"15 operators", "the stale '15 operators'")
