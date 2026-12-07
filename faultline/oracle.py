@@ -637,6 +637,7 @@ def evaluate(
     original_results = baseline.get("results", [])
     mutant_results = mutated.get("results", [])
     divergences: list[dict] = []
+    rejected_inputs = 0
     for index, (left, right) in enumerate(zip(original_results, mutant_results)):
         left_kind, left_value = _outcome(left)
         right_kind, right_value = _outcome(right)
@@ -644,16 +645,24 @@ def evaluate(
         if same and left_kind == "value":
             kind = _kind_of(left)
             same = _numbers_close(left_value, right_value) if kind == "number" else left_value == right_value
-        if not same:
-            divergences.append(
-                {
-                    "args": left.get("args", probes[index] if index < len(probes) else []),
-                    "expected": left_value,
-                    "actual": right_value,
-                    "kind": _kind_of(left),
-                    "kind_actual": _kind_of(right),
-                }
-            )
+        if same:
+            continue
+        # A difference caused by the *input* being unusable is not a behaviour change. When the
+        # original code already raised, the mutant did not break anything — it merely failed
+        # differently (or did not fail). Counting that as a proven bug was producing escapes like
+        # `loads(-250): original TypeError -> broken None` on real repositories.
+        if left_kind == "error":
+            rejected_inputs += 1
+            continue
+        divergences.append(
+            {
+                "args": left.get("args", probes[index] if index < len(probes) else []),
+                "expected": left_value,
+                "actual": right_value,
+                "kind": _kind_of(left),
+                "kind_actual": _kind_of(right),
+            }
+        )
 
     if divergences:
         first = divergences[0]
@@ -680,12 +689,17 @@ def evaluate(
             ),
         )
     if len(probes) >= min_probes_for_equivalence:
+        note = (
+            f"; {rejected_inputs} probe(s) were rejected by the original code and ignored"
+            if rejected_inputs
+            else ""
+        )
         return Evidence(
             status="equivalent",
             probes=len(probes),
             reason=(
                 f"identical output on all {len(probes)} probes "
-                f"({len(ran_cleanly)} of them returned a value)"
+                f"({len(ran_cleanly)} of them returned a value){note}"
             ),
         )
     return Evidence(

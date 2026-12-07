@@ -11,7 +11,7 @@ that it passes on the original and fails on the broken copy.
 
 ```
  336 mutants injected across 7 AI-written PRs   →  273 caught  →  63 escaped the suite
-  63 survivors probed against concrete inputs    →  34 proven regressions  →  6 harmless rewrites
+  63 survivors probed against concrete inputs    →  32 proven regressions  →  8 harmless rewrites
   73 README claims cross-checked                 →  10 drift from the code
   all 34 claimed escapes re-applied by an independent audit  →  precision 1.000
 ```
@@ -90,8 +90,31 @@ python3 -m faultline claims path/to/repo                          # README check
 Point it at your own repo (anything with a Python test suite):
 
 ```bash
-python3 -m faultline scan path/to/your/repo --id my-pr
+python3 -m faultline scan path/to/your/repo --id my-pr \
+    --test-cmd "python -m pytest -q" \
+    --out ui/my-pr            # full report.json + report.js for the UI
 ```
+
+`--test-cmd` takes the command the project already uses; without it, Faultline guesses pytest
+when it sees `pyproject.toml`/`conftest.py` and unittest otherwise. `--out` writes the same
+report schema the UI reads, so a scan of any repository can be opened in the matrix.
+
+### Field runs
+
+The benchmark fixtures are written for this project, so `scripts/field.sh` also runs the real
+tool on three unmodified public repositories at pinned commits:
+
+| repo | own suite | mutants | proven escapes | needs review |
+|---|---|---:|---:|---:|
+| pallets/itsdangerous `672971d6` | 297 pass | 60 | 6 | 54 |
+| jd/tenacity `72a0d432` | 184 pass | 60 | 3 | 9 |
+| psf/requests `76dfda3d` (two test modules) | 216 pass | 60 | 5 | 52 |
+
+Honest reading: the first field run produced false positives that the audit caught (`loads(-250):
+original TypeError → broken None` was being scored as a bug), which is why the oracle now
+discards probes the original code rejects. On real code most survivors land in *needs review*,
+because public Python hides its logic behind classes and `*args` the probe grid cannot build.
+`BENCHMARK.md` has the full write-up including the parts that look bad.
 
 Then open `ui/index.html`. After a run it shows the report you just generated; from a fresh
 clone (no run yet) it shows the committed sample in `ui/fixtures/demo-report.js`, so it always
@@ -179,7 +202,7 @@ false-green) and **hardened** (same feature, genuinely tested) pairs:
 | `billing-fees-hardened` | hardened | same feature; sign, cap and one-cent boundary pinned | 14 green | 100 | HARDENED |
 | `drone-guard` | weak | wind + gust abort gate; the gust spread is computed backwards | 13 green | 60 | FALSE GREEN |
 | `drone-guard-hardened` | hardened | same gate; exact decisions at and around each limit | 13 green | 100 | HARDENED |
-| `queue-retry` | weak | retry/backoff; cap dropped, attempt boundary off by one | 12 green | 76 | FALSE GREEN |
+| `queue-retry` | weak | retry/backoff; cap dropped, attempt boundary off by one | 12 green | 80 | FALSE GREEN |
 | `queue-retry-hardened` | hardened | same policy; `MAX_ATTEMPTS ± 1` and the cap covered | 15 green | 100 | HARDENED |
 | `ledger-balance` | weak | double-entry posting; a guard raise turned into `pass` | 12 green | 77 | FALSE GREEN |
 
@@ -191,12 +214,12 @@ the tool claims and confirms it with its own probe grid, so precision is measure
 
 | metric | value | how it is measured |
 |---|---:|---|
-| escape precision | **1.000** | all 34 claimed escapes confirmed by the independent audit |
+| escape precision | **1.000** | all 32 claimed escapes confirmed by the independent audit |
 | escape recall | **0.944** | 17/18 labelled signature bugs found |
 | claim-drift precision | **1.000** | 10/10 flagged README claims really drift |
 | claim-drift recall | **1.000** | 10/10 labelled drifts flagged |
 | repo verdict accuracy | **1.000** | all 7 fixtures land on the right verdict |
-| trust separation | **+23** | lowest hardened (100) above highest weak (77) |
+| trust separation | **+20** | lowest hardened (100) above highest weak (80) |
 | runtime | **~11 s** | 336 mutants at 6 jobs, whole gate under 30 s |
 
 `scripts/gate.py` fails the build if precision drops below 0.95, recall below 0.80, or the
@@ -288,7 +311,7 @@ scripts/
   gate.py                fails the build when a threshold is missed
   compare_metrics.py     proves two runs produce identical metrics
   refresh_ground_truth.py regenerates labels from the current source, then verifies them
-tests/                   70 tests: mutator, the inject→run→prove→repair chain, claims, scoring
+tests/                   71 tests: mutator, the inject→run→prove→repair chain, claims, scoring
 ui/                      standalone static report (no build step, no network)
 docs/                    report schema, internal contracts, corpus authoring spec
 DESIGN.md                why the kill matrix looks the way it does

@@ -25,16 +25,16 @@ Seven fixture pull requests, four false-green and three hardened, in the pattern
 | `drone-guard` | weak | drone | 13 | 44 | 23 | 13 | 60 |
 | `drone-guard-hardened` | hardened | drone | 13 | 56 | 55 | 0 | 100 |
 | `ledger-balance` | weak | ledger | 12 | 43 | 28 | 6 | 77 |
-| `queue-retry` | weak | queue | 12 | 51 | 33 | 9 | 76 |
+| `queue-retry` | weak | queue | 12 | 51 | 33 | 7 | 80 |
 | `queue-retry-hardened` | hardened | queue | 15 | 60 | 60 | 0 | 100 |
 
-**Totals:** 336 mutants injected, 273 killed, 63 survived, 34 proven behavioural regressions,
-6 equivalent rewrites ruled out, 10 of 73 README claims drifted. The 22 survivors that are
+**Totals:** 336 mutants injected, 273 killed, 63 survived, 32 proven behavioural regressions,
+8 equivalent rewrites ruled out, 10 of 73 README claims drifted. The 22 survivors that are
 neither proven nor harmless are reported as *needs review* and are not counted against any
 fixture's score.
 
 Every weak suite is green before the run. That is the point: `13/13`, `13/13`, `12/12` and
-`12/12` passed on the four weak fixtures, and still **34 proven regressions** walk through them.
+`12/12` passed on the four weak fixtures, and still **32 proven regressions** walk through them.
 
 ## The two audits (this is why the numbers can be trusted)
 
@@ -81,12 +81,12 @@ Any label that fails is dropped, not excused — the audit removed two during de
 
 | metric | value | meaning |
 |---|---:|---|
-| escape precision | **1.000** | all 34 claimed escapes confirmed by the independent audit |
+| escape precision | **1.000** | all 32 claimed escapes confirmed by the independent audit |
 | escape recall | **0.944** | 17 of 18 labelled signature bugs found |
 | claim-drift precision | **1.000** | 10 of 10 flagged README claims really drift |
 | claim-drift recall | **1.000** | 10 of 10 labelled drifts flagged |
 | verdict accuracy | **1.000** | all 7 repos land on the right FALSE GREEN / HARDENED verdict |
-| trust separation | **+23** | lowest hardened (100) is above highest weak (77) |
+| trust separation | **+20** | lowest hardened (100) is above highest weak (80) |
 
 The one missed signature bug is `drone-guard`'s `risk_score` clamp: the operator that would
 express it (`clamp_drop` on `min(value, 1.0)`) is generated, but the mutant is killed by the
@@ -97,11 +97,11 @@ against every possible mutation.
 
 | approach | reported escapes | confirmed real | precision |
 |---|---:|---:|---:|
-| "any surviving mutant is a bug" (naive mutmut-style report) | 63 | 34 | 0.540 |
-| Faultline (probe each survivor first) | 34 | 34 | **1.000** |
+| "any surviving mutant is a bug" (naive mutmut-style report) | 63 | 32 | 0.508 |
+| Faultline (probe each survivor first) | 32 | 32 | **1.000** |
 
 Faultline reports *fewer* findings than a naive mutator and gets all of them right. That is the
-product thesis: a 63-item list of maybes is worse than a 34-item list of proofs.
+product thesis: a 63-item list of maybes is worse than a 32-item list of proofs.
 
 ## Runtime
 
@@ -111,9 +111,52 @@ product thesis: a 63-item list of maybes is worse than a 34-item list of proofs.
 | Faultline analysis, 336 mutants at 6 jobs | 11.3 |
 | ground-truth audit (18 labels) | 3.4 |
 | precision audit (27 findings) | 8.1 |
-| Faultline's own suite (70 tests) | 5.1 |
+| Faultline's own suite (71 tests) | 5.1 |
 
 The whole gate is under 30 s on an M-series laptop, which is what makes it usable on every PR.
+
+## Field runs on real repositories
+
+The corpus is seven fixtures written for the occasion, so it says nothing about code the tool
+did not grow up with. `scripts/field.sh` clones three small, well-tested public projects at
+pinned commits and runs the real tool on them. It is not part of `./eval.sh`: a benchmark gate
+must not need the network.
+
+| repo | pinned commit | own suite | mutants | proven escapes | needs review | runtime |
+|---|---|---|---:|---:|---:|---:|---:|
+| [pallets/itsdangerous](https://github.com/pallets/itsdangerous) | `672971d66a2e` | 297 pass | 60 | 6 | 54 | 7 s |
+| [jd/tenacity](https://github.com/jd/tenacity) | `72a0d432ffbd` | 184 pass | 60 | 3 | 9 | 70 s |
+| [psf/requests](https://github.com/psf/requests) (test_utils + test_structures) | `76dfda3dbbe3` | 216 pass | 60 | 5 | 52 | 14 s |
+
+Reproduce:
+
+```bash
+./scripts/field.sh                 # clones into $TMPDIR/faultline-field, prints the table
+```
+
+What this run actually showed, including the unflattering parts:
+
+- **The first run produced false positives and the audit caught them.** `loads(-250): original
+  TypeError → broken None` was being reported as a proven regression. The oracle compared two
+  *failures* and called the difference a behaviour change. That is now impossible: when the
+  original raises for an input, the probe is discarded and counted as a rejected input. This was
+  found by running on real code, not by any of the seven fixtures — which is the argument for
+  field runs in one sentence.
+- **Needs-review dominates on real code** (54 of 60 on itsdangerous, 52 of 60 on requests).
+  Most public Python code puts its logic behind classes, `*args`, or factories that the probe
+  grid cannot construct, so Faultline declines to call the survivor a bug. That is the honest
+  outcome, and it is why the score is a lower bound on the risk rather than an upper bound.
+- **`max_total` caps the run at 60 mutants per repo**, so these numbers describe the first 60
+  editable sites, not the whole project. A real CI integration would scope by diff (see the
+  roadmap) rather than by file order.
+- **Trust 0 on two repositories is not a claim that they are badly tested.** Itsdangerous and
+  requests both have good suites; the score collapses because 54 of 60 mutants were unprovable
+  and the score only counts what it could prove. Treating "could not prove" as "missed" would be
+  the same dishonesty in the other direction, so the number stays low and the review count is
+  printed next to it.
+- **Nothing here was curated.** All three repos are unmodified upstream checkouts; the only
+  choice made was which test files to run for requests, because its full suite needs a network
+  fixture server that would violate the offline rule.
 
 ## What the numbers do not say
 

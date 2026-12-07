@@ -218,3 +218,66 @@ class ChainTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OracleHonestyTests(unittest.TestCase):
+    """A difference the *input* caused is not a behaviour change."""
+
+    def test_original_raising_is_not_a_proven_bug(self) -> None:
+        root = Path(tempfile.mkdtemp())
+        try:
+            (root / "pkg").mkdir()
+            (root / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+            (root / "pkg" / "strict.py").write_text(
+                textwrap.dedent(
+                    '''
+                    def loads(value):
+                        """Only accept a str; anything else is a caller error."""
+                        if not isinstance(value, str):
+                            raise TypeError("expected str")
+                        return value.upper()
+                    '''
+                ).lstrip("\n"),
+                encoding="utf-8",
+            )
+            (root / "tests").mkdir()
+            (root / "tests" / "__init__.py").write_text("", encoding="utf-8")
+            (root / "tests" / "test_strict.py").write_text(
+                textwrap.dedent(
+                    """
+                    import unittest
+                    from pkg import strict
+
+
+                    class T(unittest.TestCase):
+                        def test_upper(self):
+                            self.assertEqual(strict.loads("ab"), "AB")
+                    """
+                ).lstrip("\n"),
+                encoding="utf-8",
+            )
+            mutants = [
+                m
+                for m in mutator.generate_mutants("tmp", root, max_total=40)
+                if m.function == "loads" and m.operator == "return_none"
+            ]
+            self.assertTrue(mutants, "expected a return_none mutant for loads()")
+            results = runner.run_mutants(root, mutants, COMMAND, jobs=1)
+            cache: dict = {}
+            for result in results:
+                if result.status != "survived":
+                    continue
+                evidence = oracle.evaluate(root, result.mutant, cache)
+                # The int grid cannot satisfy `isinstance(value, str)`, so the only differences
+                # are the original's own TypeErrors. That must not be called a proven bug.
+                if evidence.status == "real":
+                    for divergence in evidence.divergences:
+                        self.assertNotIn(
+                            "TypeError",
+                            str(divergence.get("expected")),
+                            "a TypeError on the original side is not a behaviour change",
+                        )
+        finally:
+            import shutil
+
+            shutil.rmtree(root, ignore_errors=True)

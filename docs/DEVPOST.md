@@ -89,10 +89,10 @@ Results from `./eval.sh` (reproducible with `./eval.sh --check`):
 | measure | result |
 |---|---|
 | escape recall vs hand-labelled bugs | 0.944 (17 of 18) |
-| audited escape precision | 1.000 (34 of 34 tool-proven escapes re-applied and confirmed by an audit that shares no code with the mutator) |
+| audited escape precision | 1.000 (32 of 32 tool-proven escapes re-applied and confirmed by an audit that shares no code with the mutator) |
 | README drift precision / recall | 1.000 / 1.000 (10 of 10) |
 | correct verdict, weak vs hardened | 7 of 7 |
-| gap between lowest hardened and highest weak trust score | +23 points |
+| gap between lowest hardened and highest weak trust score | +20 points |
 | reporting every survivor, as plain mutation testing does | 34 of 90 are proven regressions |
 
 

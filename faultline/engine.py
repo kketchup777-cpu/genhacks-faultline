@@ -191,7 +191,13 @@ def analyze_corpus(
     return report.build_report(sections, metrics={"runtime_seconds": round(elapsed, 3)})
 
 
-def analyze_path(repo_root: Path, *, repo_id: str | None = None, jobs: int = 8) -> dict:
+def analyze_path(
+    repo_root: Path,
+    *,
+    repo_id: str | None = None,
+    jobs: int = 8,
+    test_command: list[str] | None = None,
+) -> dict:
     """Ad-hoc analysis of a repo that has no ``faultline.json`` (used by the CLI)."""
     repo_root = Path(repo_root)
     manifest = repo_root / "faultline.json"
@@ -207,7 +213,11 @@ def analyze_path(repo_root: Path, *, repo_id: str | None = None, jobs: int = 8) 
         kind=meta.get("kind") or "unknown",
         one_liner=meta.get("one_liner") or "",
         story=meta.get("story") or "",
-        test_command=list(meta.get("test_command") or _guess_command(repo_root)),
+        test_command=list(
+            test_command
+            or meta.get("test_command")
+            or _guess_command(repo_root)
+        ),
         path=repo_root,
         meta=meta,
     )
@@ -215,8 +225,15 @@ def analyze_path(repo_root: Path, *, repo_id: str | None = None, jobs: int = 8) 
 
 
 def _guess_command(repo_root: Path) -> list[str]:
-    if (repo_root / "pytest.ini").exists() or (repo_root / "pyproject.toml").exists():
+    """Best guess at the repo's own test command, used only when nothing else is given."""
+    for marker in ("pytest.ini", "conftest.py", "tox.ini", "noxfile.py"):
+        if (repo_root / marker).exists():
+            return ["{python}", "-m", "pytest", "-q"]
+    if (repo_root / "pyproject.toml").exists() or (repo_root / "setup.cfg").exists():
+        # Most modern Python packages use pytest even without a pytest.ini.
         return ["{python}", "-m", "pytest", "-q"]
+    if (repo_root / "tests").is_dir():
+        return ["{python}", "-m", "unittest", "discover", "-q"]
     return ["{python}", "-m", "unittest", "discover", "-q"]
 
 

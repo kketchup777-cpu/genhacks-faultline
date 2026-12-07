@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -78,9 +79,24 @@ def cmd_scan(args: argparse.Namespace) -> int:
     if not target.exists():
         print(f"faultline: no such path {target}", file=sys.stderr)
         return 2
+    if not target.is_dir():
+        print(f"faultline: {target} is not a directory", file=sys.stderr)
+        return 2
     started = time.perf_counter()
-    section = engine.analyze_path(target, repo_id=args.id, jobs=args.jobs)
+    section = engine.analyze_path(
+        target,
+        repo_id=args.id,
+        jobs=args.jobs,
+        test_command=shlex.split(args.test_cmd) if args.test_cmd else None,
+    )
     elapsed = time.perf_counter() - started
+    if args.out:
+        # A full report for a repo that has no faultline.json: same schema the UI reads.
+        built = report_mod.build_report([section])
+        json_path, js_path = report_mod.write_report(built, Path(args.out))
+        # stderr, so `--json > file` stays valid JSON
+        print(f"report: {json_path}", file=sys.stderr)
+        print(f"report: {js_path}", file=sys.stderr)
     if args.json:
         print(json.dumps(section, indent=2))
         return 0
@@ -154,6 +170,16 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--jobs", type=int, default=8)
     scan.add_argument("--json", action="store_true")
     scan.add_argument("--quiet", action="store_true", help="summary only, no diffs")
+    scan.add_argument(
+        "--test-cmd",
+        default=None,
+        help='command that runs the repo\'s tests, e.g. --test-cmd "python -m pytest -q"',
+    )
+    scan.add_argument(
+        "--out",
+        default=None,
+        help="write a full report (report.json + report.js) here, for a repo with no faultline.json",
+    )
     scan.set_defaults(func=cmd_scan)
 
     bench = sub.add_parser("bench", help="analyse the whole benchmark corpus")
