@@ -62,7 +62,10 @@ def _print_repo(section: dict, verbose: bool) -> None:
         print(f"          proof: {entry.get('proof_reason', '')}")
         counter = entry.get("countertest") or {}
         if counter.get("verified"):
-            print(f"          counter-test: {counter.get('test_name')} ({counter.get('cases')} cases)")
+            print(
+                f"          pins today's behaviour: {counter.get('test_name')} "
+                f"({counter.get('cases')} cases, green on original · red on broken copy)"
+            )
     for claim in drift:
         print("")
         print(f"  DRIFT   {claim.get('kind')}: {claim.get('text')[:100]}")

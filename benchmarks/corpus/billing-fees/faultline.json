@@ -3,7 +3,7 @@
   "title": "Invoice late fees — clamp overdue charges",
   "kind": "weak",
   "one_liner": "AI PR #214 — 'clamp overdue fees with abs() so the ledger cannot drift'",
-  "story": "The PR claims a single min() clamp bounds every late fee and that the direction of the charge was handled; in reality late_fee() wraps the clamp in abs(), so a negative balance or a credit adjustment is turned into a positive charge instead of being rejected or preserved. The signature bug is invisible because the suite never asserts a sign: it checks assertGreater(x, 0) and assertLessEqual(abs(x), 25) — abs() on the test side erases exactly the quantity the bug breaks — and the one test that reaches invoice_total patches late_fee out of the way. The README also advertises a $250 cap while FEE_CAP is 25.00, and its worked doctest prints 862.0 where the code returns 850.0.",
+  "story": "The PR claims a single min() clamp bounds every late fee and that the direction of the charge was handled. What it actually ships is late_fee() wrapping that clamp in abs(), so a negative balance or a credit adjustment silently becomes a positive charge. Nothing in the tests can tell whether abs() is there: they check assertGreater(x, 0) and assertLessEqual(abs(x), 25) — abs() on the *test* side erases exactly the quantity the bug turns on — and the one test that reaches invoice_total patches late_fee out of the way. So removing abs() is invisible to the suite. Faultline reports that the sign is unpinned and hands you the input; it does not claim to know which behaviour you intended. The README also advertises a $250 cap while FEE_CAP is 25.00, and its worked doctest prints 862.0 where the code returns 850.0.",
   "domain": "billing",
   "test_command": [
     "{python}",

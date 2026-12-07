@@ -27,6 +27,12 @@ _DOC_FAULT = {
 
 
 def fault_class_legend() -> list[dict]:
+    """The columns of the kill matrix.
+
+    `mock_bypass` is deliberately not a column: patching a function out is a property of the
+    test, not a kind of edit, so it is shown as a MOCKED badge on the row and an outline on the
+    cells it affects. See docs/REVIEW.md item 9.
+    """
     return [
         {
             "id": name,
@@ -35,6 +41,7 @@ def fault_class_legend() -> list[dict]:
             "description": _LONG.get(name, FAULT_CLASS_SHORT[name]),
         }
         for name in FAULT_CLASSES
+        if name != "mock_bypass"
     ]
 
 
@@ -49,8 +56,9 @@ _LONG = {
         "guard still exists in the source, so reviewers approve it, but it no longer guards."
     ),
     "mock_bypass": (
-        "The repo's own tests patch out the function they claim to test. The test asserts that "
-        "the mock was called, so the real code can break without turning CI red."
+        "The repo's own tests patch out the function they claim to test. Faultline shows this as "
+        "a MOCKED badge on that row, because it is why the edits there cannot be seen — not as a "
+        "kind of edit."
     ),
     "early_return": (
         "A function leaves early, returns None, or swallows an exception. The happy path in the "

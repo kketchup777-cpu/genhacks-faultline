@@ -198,10 +198,14 @@ class ReportShapeTests(unittest.TestCase):
             "projected_kill_rate",
         ):
             self.assertIn(key, summary, key)
+        # Five columns, not six: `mock_bypass` is a property of the test, so it is a MOCKED badge
+        # on a row rather than a column that would steal an operator's own fault class.
+        columns = [entry["id"] for entry in built["fault_classes"]]
         self.assertEqual(
-            [entry["id"] for entry in built["fault_classes"]],
-            list(report_mod.FAULT_CLASSES),
+            columns,
+            [name for name in report_mod.FAULT_CLASSES if name != "mock_bypass"],
         )
+        self.assertNotIn("mock_bypass", columns)
         self.assertLessEqual(summary["trust_score"], 100)
         self.assertGreaterEqual(summary["trust_score"], 0)
 

@@ -121,6 +121,11 @@ The whole gate is under 30 s on an M-series laptop, which is what makes it usabl
   drift again.
 - **`equivalent` is a sampling verdict.** It means "identical on every audit probe", not
   "provably identical".
+- **A counter-test pins today's behaviour.** It is a characterization test: it fails against the
+  broken copy and passes on the current code, which proves the behaviour is *pinned*, not that it
+  is *correct*. In `billing-fees` that means the generated test asserts
+  `late_fee(-100, 0.02, 3) == 6.0` — the value the PR's own `abs()` produces. Faultline reports
+  that the sign is untested and shows the input; a person decides which sign was intended.
 - **The corpus was written by an AI agent to exercise the tool**, not sampled from real PRs. The
   fixtures are therefore cleaner and more self-contained than a real PR, and each one was designed
   to contain a bug of a known kind. `docs/corpus-spec.md` documents how they were built; the

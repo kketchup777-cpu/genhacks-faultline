@@ -74,7 +74,8 @@ Clicking a crimson cell opens a two-column panel:
   A negative adjustment is now charged as a debit.
   No test passes a negative input, so the sign never mattered.
 
-  verified counter-test  ▸ test_late_fee_against_abs_strip (6 cases)
+  pins today's behaviour ▸ test_late_fee_against_abs_strip (6 cases)
+                           green on original · red on broken copy
 ```
 
 The left column is the fault; the right column is the deception. Showing them side by side is

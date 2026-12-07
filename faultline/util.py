@@ -31,7 +31,7 @@ FAULT_CLASS_LABELS: dict[str, str] = {
 FAULT_CLASS_SHORT: dict[str, str] = {
     "sign_flip": "A sign or absolute value flips the result.",
     "threshold_flatten": "A limit collapses, so the guard stops guarding.",
-    "mock_bypass": "The tests replace the real function, so the code never runs.",
+    "mock_bypass": "A test replaces the real function, so the edit to it cannot be seen.",
     "early_return": "The function leaves before doing its job.",
     "boundary_off_by_one": "An edge value is accepted or rejected one step too far.",
     "doc_metric_drift": "The README promises a number the code does not deliver.",

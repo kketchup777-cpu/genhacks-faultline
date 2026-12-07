@@ -100,8 +100,9 @@ class MutatorContractTests(unittest.TestCase):
         catalogue = list_operators()
         self.assertEqual([entry["id"] for entry in catalogue], list(OPERATORS))
         self.assertGreaterEqual(len(catalogue), 10)
-        # Operators own the four behavioural classes; mock_bypass is assigned by the runner
-        # when the repo's own tests patch the target, and doc_metric_drift belongs to claims.
+        # Operators own the four behavioural classes. `mock_bypass` is a property of the test
+        # (reported as a MOCKED badge, never as an operator's class) and `doc_metric_drift`
+        # belongs to the claim checker, so neither can appear here.
         self.assertEqual(
             {entry["fault_class"] for entry in catalogue},
             {"sign_flip", "threshold_flatten", "early_return", "boundary_off_by_one"},
@@ -224,9 +225,12 @@ class MutatorContractTests(unittest.TestCase):
         shadowed_mutants = [m for m in mutants if m.mock_shadowed]
         self.assertTrue(shadowed_mutants)
         self.assertTrue(all(m.function == "late_fee" for m in shadowed_mutants))
-        self.assertTrue(all(m.fault_class == "mock_bypass" for m in shadowed_mutants))
-        # the operator stays truthful even though the fault class is re-filed
-        self.assertTrue(all(m.operator != "mock_bypass" for m in shadowed_mutants))
+        # Mock shadowing must NOT steal the operator's fault class: a dropped abs() is a sign
+        # flip even when the test patches the function out. It is a badge on the row instead.
+        self.assertTrue(all(m.fault_class != "mock_bypass" for m in shadowed_mutants))
+        abs_strip = [m for m in shadowed_mutants if m.operator == "abs_strip"]
+        self.assertTrue(abs_strip, "abs_strip should be generated for late_fee")
+        self.assertEqual(abs_strip[0].fault_class, "sign_flip")
 
     def test_commutative_operands_are_never_swapped(self) -> None:
         """Swapping `+`/`*` operands only produces equivalent mutants, so it is not generated."""

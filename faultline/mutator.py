@@ -744,7 +744,10 @@ def generate_mutants(
             per_function[key] = per_function.get(key, 0) + 1
             operator = candidate.operator
             shadow = _shadow_hit(dotted_module, candidate.function, shadowed)
-            fault_class = "mock_bypass" if shadow else candidate.fault_class
+            # Mock shadowing is a property of the *test*, not of the edit. It is reported as a
+            # MOCKED badge on the row plus `mock_shadowed` on the mutant; it never overrides the
+            # operator's own fault class, or a sign flip would be filed under a test smell.
+            fault_class = candidate.fault_class
             mutants.append(
                 Mutant(
                     id=f"{repo_id}::{relpath}::{candidate.function}::{operator}::{counter}",

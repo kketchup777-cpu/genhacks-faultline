@@ -154,6 +154,25 @@ _INT_HINTS = (
 _FLOAT_HINTS = ("rate", "pct", "percent", "ratio", "factor", "weight", "alpha", "gamma", "factor")
 
 
+def call_signature(function: str, args: list) -> str:
+    """``late_fee(-100, 0.02, 3)`` — the call a reader can retype."""
+    rendered = ", ".join(repr(value) for value in args) if args else ""
+    return f"{function}({rendered})"
+
+
+def proof_sentence(function: str, divergence: dict) -> str:
+    """One sentence that points the right way round.
+
+    ``expected`` is what the *original* code returns and ``actual`` is what the broken copy
+    returns, so the sentence must read "original X -> broken Y". An earlier revision printed
+    them the other way round, which read as if the tool had the two sides confused.
+    """
+    call = call_signature(function, divergence.get("args") or [])
+    original = divergence.get("expected", "?")
+    broken = divergence.get("actual", "?")
+    return f"{call}: original {original} → broken {broken}"
+
+
 @dataclass
 class Evidence:
     status: str = "unproven"
@@ -639,8 +658,8 @@ def evaluate(
             probes=len(probes),
             divergences=divergences,
             reason=(
-                f"{len(divergences)} of {len(probes)} probed calls change behaviour, "
-                f"e.g. args={first['args']} gives {first['expected']} instead of {first['actual']}"
+                f"{len(divergences)} of {len(probes)} probed calls change behaviour, e.g. "
+                + proof_sentence(mutant.function, first)
             ),
         )
     # Identical output is only evidence of equivalence if the probes actually *ran*. If every

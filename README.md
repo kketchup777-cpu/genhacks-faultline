@@ -6,8 +6,8 @@ green light is worth.**
 Faultline opens a pull request, breaks the code on purpose in the ways AI coding agents break
 it, and then runs the PR's own test suite against every break. Whatever still passes is a bug
 that shipped with a green CI badge. It then checks the README against the code, because prose
-is not compiled, and it writes the counter-tests that would have caught each escape — after
-proving that those tests actually fail on the broken code.
+is not compiled, and it writes the test that pins down each escaped behaviour — after proving
+that it passes on the original and fails on the broken copy.
 
 ```
  373 mutants injected across 7 AI-written PRs   →  283 killed  →  90 escaped
@@ -55,12 +55,17 @@ changed, and it treats the README as part of the artifact under test.
 4. The README claim `Late fees are capped at **$250**` is compared against `FEE_CAP = 25.00`
    and reported as drift, with the file and line. So is the docstring example that prints
    `862.0` while the code returns `850.0`.
-5. For each proven escape, Faultline writes a test, runs it green on the original, red on the
-   mutant, and only then shows it to you.
+5. For each proven escape, Faultline writes a test from the code's *current* behaviour and runs
+   it twice: green on the original, red on the broken copy. Only then does it show it to you —
+   labelled as a test that **pins today's behaviour**, not as a fix. It tells you the sign is
+   unpinned and hands you `late_fee(-100, 0.02, 3): original 6.0 → broken -6.0`; whether 6.0 or
+   -6.0 is correct is your call.
 
-The card at the top of the report reads `77 / 100 · FALSE GREEN` and
-`6 of 37 injected regressions slipped past the suite`, with the 6 unproven survivors listed
-separately as *needs review* rather than being counted as bugs.
+The commit that produced the numbers on this page also produced the fixture, so the story is
+worth stating plainly: mutation testing measures whether the tests are *sensitive*, not whether
+the code is *right*. In `billing-fees` the PR's own `abs()` is the suspicious line, and
+Faultline's finding is that nothing in the suite can tell whether `abs()` is present. Both
+readings are the same fact from two sides.
 
 ## Quickstart
 
