@@ -14,10 +14,26 @@ Static, single page, no build step, no dependencies, no network calls.
 | `ui/index.html` | page shell: static section skeletons, no data |
 | `ui/styles.css` | hand-written design system, `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast` |
 | `ui/app.js` | data loading, rendering, filter, drill-down, keyboard handling |
-| `ui/fixtures/demo-report.json` | hand-authored sample, `faultline/report@1` |
-| `ui/fixtures/demo-report.js` | same object as `window.FAULTLINE_REPORT = {...}` so the demo works from `file://` |
+
+**Committed** (in git, so a fresh clone works before anything is built):
+
+| file | role |
+|---|---|
+| `ui/fixtures/demo-report.json` | copy of a real `./eval.sh` run, `faultline/report@1`. Written by `scripts/make_sample_report.py`; `scripts/check_sample_report.py` fails the build if it ever disagrees with a fresh run (only `generated_at`, `runtime_seconds` and `duration` are ignored, because they change between identical runs). Its `sample` key lists the fields the check ignores. |
+| `ui/fixtures/demo-report.js` | the same object as `window.FAULTLINE_REPORT = {...}`, so the sample works from `file://` where `fetch` is blocked |
 | `ui/fixtures/check_fixture.py` | asserts every JSON path the UI dereferences exists and is well-typed |
-| `ui/report.json`, `ui/report.js`, `ui/metrics.json`, `ui/precision.json` | written by `./eval.sh` and committed, so `ui/index.html` shows live data from a fresh clone |
+
+**Generated** (gitignored, written by `./eval.sh`, never committed):
+
+| file | role |
+|---|---|
+| `ui/report.json`, `ui/report.js` | the current report; `report.js` is what `index.html` loads over http and from `file://` |
+| `ui/metrics.json`, `ui/precision.json` | benchmark metrics and the per-finding precision audit |
+
+The distinction matters: a committed `report.json` would change on every run and make the tree
+dirty after `./eval.sh`, but a committed *sample* must exist or the first thing a judge sees is an
+empty page. The sample is therefore a real run with its timings blanked, regenerated and
+verified by `./eval.sh` step 7.
 
 ## Report loading
 
@@ -64,7 +80,7 @@ report.repos[].failures[].operator                report.repos[].failures[].faul
 report.repos[].failures[].function                report.repos[].failures[].file
 report.repos[].failures[].line                    report.repos[].failures[].status
 report.repos[].failures[].proof                   report.repos[].failures[].diff
-report.repos[].failures[].why                     report.repos[].failures[].detected_by
+report.repos[].failures[].reason                  report.repos[].failures[].detected_by
 report.repos[].failures[].mock_shadowed           report.repos[].failures[].countertest.verified
 report.repos[].failures[].countertest.cases       report.repos[].failures[].countertest.test_name
 report.repos[].failures[].countertest.snippet     report.repos[].claims[].claim_id
@@ -72,8 +88,8 @@ report.repos[].claims[].kind                      report.repos[].claims[].status
 report.repos[].claims[].text                      report.repos[].claims[].claimed
 report.repos[].claims[].actual                    report.repos[].claims[].evidence
 report.repos[].claims[].why                       report.metrics.escape_precision
-report.metrics.escape_recall                      report.metrics.repo_verdict_precision
-report.metrics.repo_verdict_recall                report.metrics.claim_drift_precision
+report.metrics.escape_recall                      report.metrics.verdict_accuracy
+report.metrics.audited_findings                   report.metrics.claim_drift_precision
 report.metrics.claim_drift_recall                 report.metrics.runtime_seconds
 ```
 

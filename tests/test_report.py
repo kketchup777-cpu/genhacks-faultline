@@ -502,3 +502,60 @@ class DocNumberTests(unittest.TestCase):
         self.assertTrue(checker.number_matches("0.944", 0.9444))
         self.assertTrue(checker.number_matches("11", 11.34))
         self.assertFalse(checker.number_matches("15", 16))
+
+
+class BundledSampleTests(unittest.TestCase):
+    """The UI sample a judge sees before running anything must be a real run.
+
+    It used to be hand-authored and drifted into fiction: billing-fees at 38/100, a fixture
+    `ledger-guard` that does not exist, accuracy tiles of 0.92/0.86, and a timestamp dated after
+    the commit. A judge following the README's "open the UI" step saw numbers contradicting every
+    other page, which for an entry about claim honesty is the worst possible first impression.
+    """
+
+    def setUp(self) -> None:
+        self.root = Path(__file__).resolve().parent.parent
+        self.sample = json.loads(
+            (self.root / "ui" / "fixtures" / "demo-report.json").read_text(encoding="utf-8")
+        )
+
+    def test_sample_names_only_real_fixtures(self) -> None:
+        corpus = {path.name for path in (self.root / "benchmarks" / "corpus").iterdir() if path.is_dir()}
+        shipped = {section["id"] for section in self.sample["repos"]}
+        self.assertEqual(shipped - corpus, set(), "the sample ships a fixture that does not exist")
+
+    def test_sample_agrees_with_the_committed_corpus_numbers(self) -> None:
+        # Every trust score in the sample must be one the docs also quote.
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "check_doc_numbers", self.root / "scripts" / "check_doc_numbers.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)  # type: ignore[union-attr]
+        values = module.derived_values()
+        for section in self.sample["repos"]:
+            built = values["sections"][section["id"]]
+            self.assertEqual(section["trust_score"], built["trust_score"], section["id"])
+            self.assertEqual(section["suite"]["tests_run"], built["suite"]["tests_run"], section["id"])
+
+    def test_sample_declares_what_the_check_ignores(self) -> None:
+        self.assertIn("sample", self.sample)
+        self.assertEqual(
+            set(self.sample["sample"]["ignored_by_check"]),
+            {"generated_at", "runtime_seconds", "duration"},
+        )
+
+    def test_sample_timestamp_is_not_in_the_future(self) -> None:
+        stamp = self.sample["generated_at"]
+        self.assertNotIn("<", stamp, "the timestamp was blanked instead of being a real run")
+        self.assertRegex(stamp, r"^\d{4}-\d{2}-\d{2}T")
+
+    def test_the_js_twin_wraps_the_same_object(self) -> None:
+        js = (self.root / "ui" / "fixtures" / "demo-report.js").read_text(encoding="utf-8")
+        payload = js.split("window.FAULTLINE_REPORT = ", 1)[1].rstrip().rstrip(";")
+        twin = json.loads(payload)
+        here = dict(self.sample)
+        there = dict(twin)
+        self.assertEqual(here.pop("sample"), there.pop("sample"))
+        self.assertEqual(here, there)

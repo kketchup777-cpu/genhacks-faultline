@@ -20,10 +20,12 @@ FIXTURE = HERE / "demo-report.json"
 FIXTURE_JS = HERE / "demo-report.js"
 NOTES = HERE.parent.parent / "docs" / "UI-NOTES.md"
 
+# The five edit classes the matrix has columns for. `mock_bypass` is deliberately absent: it is a
+# property of the *test* (the function is patched out), not a kind of edit, so it shows as a badge
+# on the row instead of taking a column away from the operator that produced the mutant.
 FAULT_CLASS_IDS = [
     "sign_flip",
     "threshold_flatten",
-    "mock_bypass",
     "early_return",
     "boundary_off_by_one",
     "doc_metric_drift",
@@ -135,9 +137,12 @@ def check_report(report: dict) -> None:
     need_num(s, "projected_kill_rate", sp, lo=0, hi=1)
 
     # ---- fault classes (matrix columns + legend) --------------------------
-    classes = need_list(report, "fault_classes", "report", min_len=6) or []
-    if len(classes) != 6:
-        fail("report.fault_classes", f"expected exactly 6 classes, got {len(classes)}")
+    classes = need_list(report, "fault_classes", "report", min_len=len(FAULT_CLASS_IDS)) or []
+    if len(classes) != len(FAULT_CLASS_IDS):
+        fail(
+            "report.fault_classes",
+            f"expected exactly {len(FAULT_CLASS_IDS)} classes, got {len(classes)}",
+        )
     for i, cls in enumerate(classes):
         p = f"report.fault_classes[{i}]"
         cid = need_str(cls, "id", p)
@@ -295,11 +300,13 @@ def check_report(report: dict) -> None:
     # ---- metrics (benchmark strip) ---------------------------------------
     metrics = need(report, "metrics", "report", dict, required=False)
     if metrics is not None:
+        # `verdict_accuracy` is the key the UI and the docs actually quote; the two
+        # `repo_verdict_*` names were only ever in the hand-authored sample this list was
+        # written against, and requiring them made a real report fail validation.
         for key in (
             "escape_precision",
             "escape_recall",
-            "repo_verdict_precision",
-            "repo_verdict_recall",
+            "verdict_accuracy",
             "claim_drift_precision",
             "claim_drift_recall",
         ):
@@ -366,38 +373,66 @@ def check_documented_paths(report: dict) -> None:
 TRUST_FORMULA_NOTE = "README.md"
 
 
-def expected_trust(real, considered, mock_shadowed, mutants, drift, claims, red=False):
-    """The trust score documented in README.md, recomputed by hand."""
-    score = 100
-    score -= 70 * real / max(1, considered)
-    score -= 10 * mock_shadowed / max(1, mutants)
-    score -= 12 * drift / max(1, claims)
+def expected_trust(killed, real, mock_shadowed, drift, claims, red=False):
+    """The trust score documented in README.md, recomputed by hand.
+
+    Kept deliberately independent of `faultline/report.py` so it can catch a change there, which
+    means every term has to be read from the README formula and nothing else:
+
+        considered = killed + real_escapes          # proven bugs only
+        detection  = killed / considered
+        score = 100 - 100*(1 - detection)
+                    -  10 * mock_shadowed / considered
+                    -  12 * drifted_claims / total_claims
+                    -   5 if the suite was red
+
+    The previous copy of this function charged the gap at 70 instead of 100, divided mock
+    shadowing by the mutant total instead of `considered`, and passed `killed + survived` as
+    `considered` — which counts unproven and equivalent survivors as misses. Three terms wrong,
+    so it disagreed with every real run while claiming to verify them.
+    """
+    considered = killed + real
+    detection = killed / considered if considered else 1.0
+    score = 100.0
+    score -= 100.0 * (1.0 - detection)
+    score -= 10.0 * mock_shadowed / max(1, considered)
+    score -= 12.0 * drift / max(1, claims) if drift else 0.0
     if red:
-        score -= 5
-    return max(0, min(100, round(score)))
+        score -= 5.0
+    return max(0, min(100, int(round(score))))
 
 
 def check_trust_scores(report: dict) -> None:
+    # The summary card deliberately shows the *worst* fixture, not a corpus-wide average: one
+    # false-green PR is enough to distrust the batch. `batch_score` is the aggregate, and that is
+    # the one the formula describes. Verifying `summary.trust_score` against the formula was
+    # simply wrong, and it made a real report fail while the hand-authored fake passed.
     s = report["summary"]
-    killed = s["killed"]
-    survived = s["survived"]
     any_red = any((repo.get("suite") or {}).get("exit_code") not in (0, None) for repo in report["repos"])
     want = expected_trust(
+        s["killed"],
         s["real_escapes"],
-        killed + survived,
         s["mock_shadowed"],
-        s["mutants_total"],
         s["claims_drifted"],
         s["claims_total"],
         red=any_red,
     )
-    if s["trust_score"] != want:
+    if s.get("batch_score") != want:
         fail(
-            "report.summary.trust_score",
-            f"{s['trust_score']} does not match the documented formula ({want})",
+            "report.summary.batch_score",
+            f"{s.get('batch_score')} does not match the documented formula ({want})",
         )
     else:
-        metrics_checked["report.summary.trust_score (recomputed)"] = 1
+        metrics_checked["report.summary.batch_score (recomputed)"] = 1
+
+    worst = min((repo.get("trust_score", 100) for repo in report["repos"]), default=100)
+    if s["trust_score"] != worst:
+        fail(
+            "report.summary.trust_score",
+            f"{s['trust_score']} should be the weakest fixture ({worst})",
+        )
+    else:
+        metrics_checked["report.summary.trust_score (weakest fixture)"] = 1
 
     for i, repo in enumerate(report["repos"]):
         failures = repo["failures"]
@@ -407,9 +442,7 @@ def check_trust_scores(report: dict) -> None:
         mock_r = sum(1 for f in failures if f.get("mock_shadowed"))
         drift_r = sum(1 for c in repo["claims"] if c["status"] == "drift")
         red = (repo.get("suite") or {}).get("exit_code") not in (0, None)
-        want_r = expected_trust(
-            real_r, killed_r + survived_r, mock_r, repo["counts"]["mutants"], drift_r, len(repo["claims"]), red=red
-        )
+        want_r = expected_trust(killed_r, real_r, mock_r, drift_r, len(repo["claims"]), red=red)
         if repo["trust_score"] != want_r:
             fail(
                 f"report.repos[{i}].trust_score",
