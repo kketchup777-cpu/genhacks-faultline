@@ -71,7 +71,7 @@ same feature scores 96/100, HARDENED.
 - **Engine (Python 3.11+, standard library only).** `ast` for the edits, a runner that copies
   the project into a temp directory per edit and runs the suite with a timeout, a probing oracle
   that calls functions in a fresh interpreter, a counter-test generator, and a claim checker for
-  README and docstrings. Edits run in parallel; the whole benchmark finishes in about 13 seconds.
+  README and docstrings. Edits run in parallel; the whole benchmark finishes in about 15 seconds on one laptop.
 - **Report UI.** A static page in plain HTML, CSS and JavaScript with no framework, no build step
   and no network calls. It opens from disk.
 - **Benchmark.** Seven small pull requests the agents wrote to look like typical agent output: four with
@@ -89,11 +89,11 @@ Results from `./eval.sh` (reproducible with `./eval.sh --check`):
 | measure | result |
 |---|---|
 | escape recall vs hand-labelled bugs | 0.944 (17 of 18) |
-| audited escape precision | 1.000 (63 of 63 tool-proven escapes re-applied and confirmed by an audit that shares no code with the mutator) |
+| audited escape precision | 1.000 — the audit re-invoked every candidate it could call: 32 of 32 re-applied and confirmed, 0 refuted. 9 further proven findings are module-level constant edits with no function to call, and are counted as unconfirmed rather than as hits. |
 | README drift precision / recall | 1.000 / 1.000 (10 of 10) |
 | correct verdict, weak vs hardened | 7 of 7 |
 | gap between lowest hardened and highest weak trust score | +19 points |
-| reporting every survivor, as plain mutation testing does | 34 of 90 are proven regressions |
+| reporting every survivor, as plain mutation testing does | 41 of 79 survivors are proven regressions (0.519 precision) |
 
 
 ## Challenges we ran into
@@ -118,8 +118,8 @@ Results from `./eval.sh` (reproducible with `./eval.sh --check`):
 
 - Every finding is a real broken copy that really passed the real tests. Nothing is a model's
   opinion, and no language model runs at runtime.
-- One command (`./eval.sh`) reproduces every number on this page in about 25 seconds, offline,
-  with no dependencies to install.
+- One command (`./eval.sh`) reproduces every number on this page offline with no dependencies to
+  install: about 25 seconds with `--fast`, about 50 seconds including the tool's own 104 tests.
 - It tells good tests from bad: every hardened fixture scores above every weak one, with a
   19-point gap.
 

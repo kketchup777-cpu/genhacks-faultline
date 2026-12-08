@@ -78,8 +78,10 @@ def merge(report: dict, metrics: dict) -> dict:
         if metrics.get(name) is not None:
             block[name] = metrics[name]
     # Keep the extra counts: they are what docs/check_doc_numbers.py compares against.
-    for extra in ("audited_findings", "reported_escapes", "gt_escapes", "mutants", "killed",
-                  "survived", "equivalent", "true_positives", "gt_drift", "predicted_drift"):
+    for extra in ("audited_findings", "audited_confirmed", "audited_unconfirmable",
+                  "audited_precision", "reported_escapes", "gt_escapes", "mutants", "killed",
+                  "survived", "equivalent", "true_positives", "gt_drift", "predicted_drift",
+                  "real_escapes"):
         if extra in metrics:
             block[extra] = metrics[extra]
     report["metrics"] = block

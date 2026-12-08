@@ -69,6 +69,8 @@ def derived_values() -> dict:
         "verdict_accuracy": metrics["verdict_accuracy"],
         "runtime": metrics["runtime_seconds"],
         "audited": metrics.get("audited_findings", 0),
+        "audited_confirmed": metrics.get("audited_confirmed", 0),
+        "unconfirmable": metrics.get("audited_unconfirmable", 0),
         "reported": metrics.get("reported_escapes", 0),
         "gt_escapes": metrics.get("gt_escapes", 0),
         "true_positives": metrics.get("true_positives", 0),
@@ -402,6 +404,49 @@ def check(values: dict, suite_tests: int | None) -> Checker:
                         f"worked example says the hardened version scores {match.group(1)!r} but "
                         f"the tool says {hardened['trust_score']}",
                     )
+
+    # -- precision must never be quoted over a denominator it was not computed from ---------
+    #
+    # The blind review's sharpest finding: docs printed "all 63 claimed escapes confirmed" and a
+    # table row "63 reported / 32 confirmed / 1.000", which is 0.508 if you divide it. Precision
+    # is measured over the *auditable* set (32), not over every survivor (63) and not over the
+    # 41 proven. These patterns pin the auditable denominator and ban the old phrasing.
+    for doc in ("README.md", "BENCHMARK.md"):
+        checker.expect_phrase(
+            doc,
+            r"(\d{1,3}) of (?:\d{1,3}) auditable escapes",
+            v["audited"],
+            "the auditable-escape count",
+            in_prose=True,
+        )
+    checker.expect_absent("README.md", r"all \d{1,3} claimed escapes confirmed", "the 'all N claimed escapes' overstatement")
+    checker.expect_absent("BENCHMARK.md", r"all \d{1,3} claimed escapes confirmed", "the 'all N claimed escapes' overstatement")
+    checker.expect_absent("docs/DEVPOST.md", r"\d{1,3} of \d{1,3} tool-proven escapes", "the 'N of M tool-proven escapes' overstatement")
+    for match in re.finditer(r"\|\s*(\d{1,3})\s*\|\s*(\d{1,3})\s*\|\s*\*\*1\.000\*\*\s*\|", checker.text("BENCHMARK.md")):
+        checker.checked += 1
+        if match.group(1) != match.group(2):
+            checker.fail(
+                "BENCHMARK.md",
+                f"precision table row shows {match.group(1)} confirmed of {match.group(2)} reported next "
+                "to 1.000 — precision is measured over the auditable set, so those must be equal",
+            )
+
+    # The precision-denominator paragraph in BENCHMARK.md states all three numbers at once.
+    checker.expect_phrase(
+        "BENCHMARK.md",
+        r"proven escapes\s*:\s*(\d{1,3})\s+survivors the probe grid",
+        v["real_escapes"],
+        "the proven-escape count",
+    )
+    checker.expect_phrase(
+        "BENCHMARK.md", r"auditable\s*:\s*(\d{1,3})\s+re-applied by the audit", v["audited"], "the auditable count"
+    )
+    checker.expect_phrase(
+        "BENCHMARK.md", r"not callable\s*:\s*(\d{1,3})\s+module-level", v["unconfirmable"], "the unconfirmable count"
+    )
+    checker.expect_phrase(
+        "BENCHMARK.md", r"reported survivors\s*:\s*(\d{1,3})\s+=", v["reported"], "the reported-survivor count"
+    )
 
     # -- the trust gap, quoted in prose in three different spellings ----------------------
     for doc, pattern, what in (

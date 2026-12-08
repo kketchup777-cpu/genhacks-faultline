@@ -51,12 +51,20 @@ For **every** escape Faultline claims, the auditor:
 3. calls the function on its own probe grid — at least one result must differ, or the "bug" is a
    cosmetic rewrite.
 
-It confirms extra categories the tool refuses to claim:
+It re-applies every claimed escape it can call, and refuses to guess about the rest:
 
 ```
-claimed escapes  : 63       → confirmed bugs: 32  → precision 1.000
-needs review (22): survived, but not claimed as bugs and not counted
+proven escapes         : 41   survivors the probe grid showed change behaviour
+  auditable            : 32   re-applied by the audit → 32 confirmed, 0 refuted  (precision 1.000)
+  not callable         :  9   module-level constant edits: no function to invoke
+not claimed as bugs    : 22   survivors nothing could prove either way (needs review)
+reported survivors     : 63   = 41 proven + 22 needs review
 ```
+
+The three numbers that are easy to confuse, stated once: **41** is how many survivors were
+proven to change behaviour; **32** is how many of those the independent audit can invoke and
+re-check (all 32 hold, so precision is 1.000 over 32); **63** is every survivor reported at all,
+including the 22 the tool explicitly declines to call bugs. Precision is never computed over 63.
 
 An earlier revision of this tool reported `unproven` survivors as if they were bugs and got
 precision 0.86 from this audit. That finding is the reason the trust score now excludes them.
@@ -81,7 +89,7 @@ Any label that fails is dropped, not excused — the audit removed two during de
 
 | metric | value | meaning |
 |---|---:|---|
-| escape precision | **1.000** | all 63 claimed escapes confirmed by the independent audit |
+| escape precision | **1.000** | 32 of 32 auditable escapes confirmed, 0 refuted (9 of the proven ones are module constants with no callable entry point) |
 | escape recall | **0.944** | 17 of 18 labelled signature bugs found |
 | claim-drift precision | **1.000** | 10 of 10 flagged README claims really drift |
 | claim-drift recall | **1.000** | 10 of 10 labelled drifts flagged |
@@ -98,7 +106,11 @@ against every possible mutation.
 | approach | reported escapes | confirmed real | precision |
 |---|---:|---:|---:|
 | "any surviving mutant is a bug" (naive mutmut-style report) | 79 | 41 | 0.519 |
-| Faultline (probe each survivor first) | 63 | 32 | **1.000** |
+| Faultline (probe each survivor first) | 32 | 32 | **1.000** |
+
+The denominators differ on purpose. The naive row's 79 is *every* survivor, so 41 of 79 is its
+precision. Faultline's 32 is only what it claims and the audit can re-apply; the 22 it declines
+to claim are reported separately as needs review and never counted as either hit or miss.
 
 Faultline reports *fewer* findings than a naive mutator and gets all of them right. That is the
 product thesis: a 79-item list of maybes is worse than a 63-item list of proofs.
@@ -110,10 +122,12 @@ product thesis: a 79-item list of maybes is worse than a 63-item list of proofs.
 | corpus self-check (7 suites) | 0.6 |
 | Faultline analysis, 358 mutants at 6 jobs | 13.7 |
 | ground-truth audit (18 labels) | 3.4 |
-| precision audit (27 findings) | 8.1 |
+| precision audit (54 findings) | 8.1 |
 | Faultline's own suite (104 tests) | 22.4 |
 
-The whole gate is under 30 s on an M-series laptop, which is what makes it usable on every PR.
+The whole gate is roughly 50 s on an M-series laptop (~25 s with `--fast`, which skips the tool's
+own test suite), and the analysis alone is ~15 s. Wide variation comes from the machine and from
+whether `--check` runs the corpus twice.
 
 ## Field runs on real repositories
 

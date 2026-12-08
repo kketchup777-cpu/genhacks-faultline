@@ -122,8 +122,18 @@ def score(report: dict, truth: dict[str, GroundTruth], *, audited: dict[str, boo
     # Precision is measured against the independent audit of every claimed finding, because the
     # hand-written label set is a curated sample of *interesting* bugs, not an exhaustive list.
     # Using it as a precision denominator would score correct extra findings as errors.
+    # Precision is measured against the independent audit, which re-applies every claimed finding
+    # it can call. It cannot call module-level constant edits (there is no function to invoke), so
+    # the denominator is smaller than the number of proven escapes. That gap has to be printed
+    # rather than left to the reader: quoting "32 confirmed / 63 reported = 1.000" is arithmetic
+    # nobody can reproduce, and it read as an overstatement in the blind review.
     audited_rows = [row for row in (audited or {}).values()]
     escape_precision = _ratio(sum(1 for value in audited_rows if value), len(audited_rows))
+    auditable = len(audited_rows)
+    confirmed = sum(1 for value in audited_rows if value)
+    # Proven escapes the audit could not call (module-level constant edits have no callable
+    # entry point), so the reader can see why the denominator is smaller than `real_escapes`.
+    unconfirmable = max(0, report.get("summary", {}).get("real_escapes", 0) - auditable)
     gt_escape_total = sum(len(gt.escapes) for gt in truth.values())
     recall = _ratio(tp, gt_escape_total)
 
@@ -209,6 +219,9 @@ def score(report: dict, truth: dict[str, GroundTruth], *, audited: dict[str, boo
         "verdict_per_repo": per_repo,
         "separation": separation,
         "audited_findings": len(audited or {}),
+        "audited_confirmed": confirmed,
+        "audited_unconfirmable": unconfirmable,
+        "audited_precision": escape_precision,
         "runtime_seconds": summary.get("runtime_seconds", 0.0),
         "kill_rate": summary.get("kill_rate", 0.0),
         "projected_kill_rate": summary.get("projected_kill_rate"),
@@ -258,9 +271,20 @@ def render(result: dict, truth: dict[str, GroundTruth], baseline: dict) -> str:
     lines.append("")
     lines.append("Escape detection (vs hand-written ground truth)")
     lines.append("-" * 74)
+    # Never print a ratio whose numerator and denominator come from different populations. The
+    # blind review caught "1.000 (17 true positives / 63 reported)", which is 0.27 if you divide
+    # it. `true_positives` is recall's numerator (against hand-written labels); precision's
+    # denominator is the audited set.
     lines.append(
         f"  precision : {_fmt(result['escape_precision'])}   "
-        f"({result['true_positives']} true positives / {result['predicted_escapes']} reported)"
+        f"({result.get('audited_confirmed', 0)} confirmed / "
+        f"{result.get('audited_findings', 0)} auditable, "
+        f"{result.get('audited_unconfirmable', 0)} not callable by the audit)"
+    )
+    lines.append(
+        f"  proven    : {result['real_escapes']} survivors change behaviour; "
+        f"{result['reported_escapes']} reported in total "
+        f"({result['reported_escapes'] - result['real_escapes']} left as needs review)"
     )
     lines.append(
         f"  recall    : {_fmt(result['escape_recall'])}   "
@@ -333,6 +357,10 @@ def main(argv: list[str] | None = None) -> int:
     audited = _confirmations(Path(args.precision))
     result = score(report, truth, audited=audited if audited else None)
     result["audited_findings"] = len(audited)
+    result["audited_confirmed"] = sum(1 for value in audited.values() if value) if audited else 0
+    result["audited_unconfirmable"] = max(
+        0, result["real_escapes"] - result["audited_findings"]
+    )
     baseline = naive_baseline(report)
 
     if args.write:

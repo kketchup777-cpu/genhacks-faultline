@@ -266,13 +266,13 @@ the tool claims and confirms it with its own probe grid, so precision is measure
 
 | metric | value | how it is measured |
 |---|---:|---|
-| escape precision | **1.000** | all 63 claimed escapes confirmed by the independent audit |
+| escape precision | **1.000** | 32 of 32 auditable escapes re-applied and confirmed, 0 refuted (see the breakdown below) |
 | escape recall | **0.944** | 17/18 labelled signature bugs found |
 | claim-drift precision | **1.000** | 10/10 flagged README claims really drift |
 | claim-drift recall | **1.000** | 10/10 labelled drifts flagged |
 | repo verdict accuracy | **1.000** | all 7 fixtures land on the right verdict |
 | trust separation | **+19** | lowest hardened (96) above highest weak (77) |
-| runtime | **~14 s** | 358 mutants at 6 jobs, whole gate under 30 s |
+| runtime | **~15 s** | 358 mutants at 6 jobs; the whole gate is ~25 s fast, ~50 s with the tool's own tests |
 
 `scripts/gate.py` fails the build if precision drops below 0.95, recall below 0.80, or the
 weak/hardened fixtures stop separating, and `scripts/check_doc_numbers.py` fails it if any number
