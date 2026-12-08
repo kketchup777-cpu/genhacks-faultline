@@ -438,6 +438,14 @@ pre {
   border-color: var(--killed-rule);
 }
 
+/* "we could not run your tests" is not a grade — it is a different answer, so it gets the
+   neutral treatment rather than a colour that reads as a score. */
+.verdict--untested {
+  background: var(--surface-sunk);
+  color: var(--ink-soft);
+  border-color: var(--rule-strong);
+}
+
 .verdict--neutral {
   background: var(--surface-alt);
   color: var(--ink-soft);

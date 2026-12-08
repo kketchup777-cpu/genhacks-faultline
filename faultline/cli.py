@@ -62,12 +62,18 @@ def _print_repo(section: dict, verbose: bool) -> None:
             continue
         if entry.get("proof") == "equivalent":
             continue
+        # A survivor the oracle could not drive is not an accusation. Labelling it ESCAPE here
+        # while the UI calls the same row NEEDS REVIEW was the one place the CLI overstated.
+        label = "ESCAPE" if entry.get("proof") == "real" else "REVIEW"
         print("")
-        print(f"  ESCAPE  {entry.get('fault_class')} / {entry.get('operator')} in {entry.get('function')}()")
+        print(f"  {label}  {entry.get('fault_class')} / {entry.get('operator')} in {entry.get('function')}()")
         print(f"          {entry.get('file')}:{entry.get('line')}")
         for line in str(entry.get("diff", "")).splitlines()[:6]:
             print(f"          {line}")
-        print(f"          proof: {entry.get('proof_reason', '')}")
+        reason = entry.get("proof_reason", "")
+        if entry.get("proof") != "real":
+            reason = f"not proven to change behaviour — {reason}" if reason else "not proven to change behaviour"
+        print(f"          proof: {reason}")
         counter = entry.get("countertest") or {}
         if counter.get("verified"):
             print(

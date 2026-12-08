@@ -126,16 +126,31 @@ def trust_score(section: dict) -> dict:
     # Trust reads as "of the behavioural changes we could both inject and prove, what share did
     # this PR's own tests catch?" A suite that misses a third cannot be called 70% trustworthy,
     # so the gap is charged at full weight; mock shadowing and doc drift are discounts on top.
-    detection = killed / considered if considered else 1.0
-    exposure = 100.0 * (1.0 - detection)
-    shadow = 10.0 * mock_shadowed / max(1, considered)
-    doc = 12.0 * claims_drifted / max(1, claims_total) if claims_drifted else 0.0
-    red = 5.0 if suite_red else 0.0
-    score = 100.0 - exposure - shadow - doc - red
-    score = max(0, min(100, int(round(score))))
+    # A baseline that never ran is not evidence of anything. `considered` is 0 in that case, and
+    # treating `killed / considered` as 1.0 used to hand a broken repo 95/100 A+ HARDENED with the
+    # headline "the suite caught all N injected regressions" while nothing was killed. There is
+    # no score for "we could not run your tests": it is a different answer, not a low one.
+    untested = considered == 0 and not suite.get("green", False)
+    if untested:
+        score = 0
+        verdict = STATE_UNTESTED_VERDICT
+        grade = "F"
+        detection = 0.0
+        exposure = 0.0
+        shadow = 0.0
+        doc = 0.0
+        red = 0.0
+    else:
+        detection = killed / considered if considered else 1.0
+        exposure = 100.0 * (1.0 - detection)
+        shadow = 10.0 * mock_shadowed / max(1, considered)
+        doc = 12.0 * claims_drifted / max(1, claims_total) if claims_drifted else 0.0
+        red = 5.0 if suite_red else 0.0
+        score = 100.0 - exposure - shadow - doc - red
+        score = max(0, min(100, int(round(score))))
 
-    verdict = verdict_for(score)
-    grade = grade_for(score)
+        verdict = verdict_for(score)
+        grade = grade_for(score)
 
     kill_rate = killed / considered if considered else 0.0
     return {
@@ -156,6 +171,10 @@ def trust_score(section: dict) -> dict:
 
 # The four states a kill-matrix cell can be in. The UI renders these directly; it never has to
 # infer a colour from `status` + `proof`, which is how unproven survivors ended up crimson.
+# A verdict, not a state: the repo's own suite could not be run, so there is nothing to score.
+# Distinct from FALSE GREEN, which means "we ran your tests and they were hollow".
+STATE_UNTESTED_VERDICT = "SUITE DID NOT RUN"
+
 STATE_KILLED = "killed"        # green: the suite failed, as it should
 STATE_ESCAPED = "escaped"      # crimson: proven behaviour change the suite did not catch
 STATE_REVIEW = "review"        # grey: survived, but the tool could not prove it matters
@@ -187,6 +206,9 @@ def cell_state(entry: dict) -> str:
 def finalize_section(section: dict) -> dict:
     """Attach derived numbers (escapes, kill rate, trust score, headline) to one repo."""
     failures = section.get("failures", [])
+    suite = section.get("suite") or {}
+    # Convenience flag for the headline logic below: did the repo's own suite actually pass?
+    section["suite_green"] = bool(suite.get("green", suite.get("exit_code") == 0))
     for entry in failures:
         entry["state"] = cell_state(entry)
         entry["state_label"] = STATE_LABELS[entry["state"]]
@@ -227,13 +249,22 @@ def finalize_section(section: dict) -> dict:
     )
     real = section["real_escapes"]
     tests_run = section.get("suite", {}).get("tests_run", 0)
-    if real:
+    killer = section["counts"]["killed"]
+    if section.get("suite_green") is False and tests_run == 0:
+        # Nothing ran, so there is nothing to congratulate. Saying "caught all 12" here was the
+        # exact false green this tool exists to catch, produced by the tool itself.
+        section["headline"] = "the suite did not run, so nothing was checked"
+        section["subline"] = (
+            "Faultline could not execute this repo's tests (0 tests, non-zero exit). "
+            "Every mutation below is unverified, not caught."
+        )
+    elif real:
         section["headline"] = f"{real} of {denominator} injected regressions slipped past the suite"
         section["subline"] = (
             f"The suite runs {tests_run} tests and stays green. "
             f"{section['claim_counts']['drift']} README claim(s) disagree with the code."
         )
-    elif denominator:
+    elif denominator and killer == denominator:
         section["headline"] = f"the suite caught all {denominator} injected regressions"
         section["subline"] = "No silent escape was found by the sabotage pass."
     else:

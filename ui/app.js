@@ -166,6 +166,7 @@
     if (v === "FALSE GREEN") return "false-green";
     if (v === "MOSTLY TESTED") return "mostly-tested";
     if (v === "HARDENED") return "hardened";
+    if (v === "SUITE DID NOT RUN") return "untested";
     return "neutral";
   }
 
@@ -204,6 +205,9 @@
     }
     if (verdict === "MOSTLY TESTED") {
       return "Most edits are caught; the crimson cells are the gaps.";
+    }
+    if (verdict === "SUITE DID NOT RUN") {
+      return "We could not execute this repo's tests, so nothing here is verified.";
     }
     return "";
   }

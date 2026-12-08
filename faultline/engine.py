@@ -9,6 +9,7 @@ One repo in, one report section out:
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import time
 from dataclasses import dataclass, field
@@ -242,16 +243,32 @@ def analyze_path(
     return analyze_repo(spec, jobs=jobs, scope=scope)
 
 
+_PYTEST_MARKERS = ("pytest.ini", "conftest.py", "tox.ini", "noxfile.py")
+
+
+def _pytest_available() -> bool:
+    """Is pytest importable in the interpreter that will run the suite?
+
+    The runner uses the *same* interpreter (`{python}`), so this is the right question. Guessing
+    pytest from a `pyproject.toml` when pytest is not installed produces a baseline of
+    "0 tests, exit 1", which used to be scored as a passing grade — the exact false green this
+    tool exists to catch. A typical judge laptop has no pytest.
+    """
+    try:
+        return importlib.util.find_spec("pytest") is not None
+    except (ImportError, ValueError):  # pragma: no cover - defensive
+        return False
+
+
 def _guess_command(repo_root: Path) -> list[str]:
     """Best guess at the repo's own test command, used only when nothing else is given."""
-    for marker in ("pytest.ini", "conftest.py", "tox.ini", "noxfile.py"):
-        if (repo_root / marker).exists():
-            return ["{python}", "-m", "pytest", "-q"]
-    if (repo_root / "pyproject.toml").exists() or (repo_root / "setup.cfg").exists():
-        # Most modern Python packages use pytest even without a pytest.ini.
+    wants_pytest = any((repo_root / marker).exists() for marker in _PYTEST_MARKERS) or (
+        (repo_root / "pyproject.toml").exists() or (repo_root / "setup.cfg").exists()
+    )
+    # Most modern Python packages use pytest, but only if it is actually installed. Falling back
+    # to unittest is not a downgrade: it is the only command that can run here at all.
+    if wants_pytest and _pytest_available():
         return ["{python}", "-m", "pytest", "-q"]
-    if (repo_root / "tests").is_dir():
-        return ["{python}", "-m", "unittest", "discover", "-q"]
     return ["{python}", "-m", "unittest", "discover", "-q"]
 
 

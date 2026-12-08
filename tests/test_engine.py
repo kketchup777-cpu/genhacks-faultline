@@ -284,3 +284,97 @@ class SelfScanTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UntestedBaselineTests(unittest.TestCase):
+    """A suite that never ran must never be scored, and never be congratulated.
+
+    The blind review found `scan . --base HEAD~1` reporting 92/100 A "MOSTLY TESTED" with the
+    headline "the suite caught all 12 injected regressions" on a repo where the baseline suite
+    did not run at all. Two independent causes: a pytest guess with no pytest installed, and
+    `considered == 0` being scored as perfect detection. For a tool whose product is catching
+    false greens, producing one itself is the worst possible bug.
+    """
+
+    def _section(self, *, tests_run: int, exit_code: int, killed: int, survivors: int, proof: str) -> dict:
+        return {
+            "id": "x",
+            "title": "x",
+            "kind": "weak",
+            "suite": {"tests_run": tests_run, "exit_code": exit_code, "green": exit_code == 0},
+            "counts": {
+                "mutants": killed + survivors,
+                "killed": killed,
+                "survived": survivors,
+                "invalid": 0,
+            },
+            "failures": [{"status": "survived", "proof": proof} for _ in range(survivors)],
+            "claims": [],
+            "claim_counts": {"drift": 0, "total": 0},
+        }
+
+    def test_red_baseline_with_no_provable_evidence_is_not_a_passing_grade(self) -> None:
+        section = report.finalize_section(
+            self._section(tests_run=0, exit_code=1, killed=0, survivors=12, proof="unproven")
+        )
+        self.assertEqual(section["trust_score"], 0, section)
+        self.assertEqual(section["grade"], "F")
+        self.assertEqual(section["verdict"], report.STATE_UNTESTED_VERDICT)
+        self.assertNotIn("caught all", section["headline"])
+        self.assertIn("did not run", section["headline"])
+
+    def test_zero_tests_with_a_green_exit_is_still_untrustworthy(self) -> None:
+        # A suite that reports success while running nothing is the archetypal false green.
+        section = report.finalize_section(
+            self._section(tests_run=0, exit_code=0, killed=0, survivors=5, proof="unproven")
+        )
+        self.assertNotIn("caught all", section["headline"])
+
+    def test_caught_all_is_only_claimed_when_everything_was_caught(self) -> None:
+        section = report.finalize_section(
+            self._section(tests_run=14, exit_code=0, killed=6, survivors=0, proof="real")
+        )
+        self.assertEqual(section["trust_score"], 100)
+        self.assertIn("caught all 6", section["headline"])
+
+    def test_a_half_caught_suite_is_not_told_it_caught_everything(self) -> None:
+        section = report.finalize_section(
+            self._section(tests_run=10, exit_code=0, killed=3, survivors=3, proof="unproven")
+        )
+        self.assertNotIn("caught all", section["headline"])
+
+    def test_pytest_is_not_guessed_when_it_is_not_installed(self) -> None:
+        import importlib.util as finder
+
+        installed = finder.find_spec("pytest") is not None
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pyproject.toml").write_text("[project]\nname='x'\n")
+            (root / "tests").mkdir()
+            command = engine._guess_command(root)
+        if installed:
+            self.assertIn("pytest", command)
+        else:
+            self.assertIn("unittest", command, "guessed pytest without checking it exists")
+
+    def test_pyproject_repo_without_pytest_still_runs_its_unittest_suite(self) -> None:
+        # End to end: the exact shape of the blind-review repro (faultline itself has a
+        # pyproject.toml and no pytest on a typical judge laptop).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pyproject.toml").write_text("[project]\nname='x'\n")
+            (root / "pkg").mkdir()
+            (root / "pkg" / "__init__.py").write_text("")
+            (root / "pkg" / "core.py").write_text(
+                "FEE_CAP = 25.0\n\n\ndef charge(raw):\n    return min(raw, FEE_CAP)\n"
+            )
+            (root / "tests").mkdir()
+            (root / "tests" / "__init__.py").write_text("")
+            (root / "tests" / "test_core.py").write_text(
+                "import unittest\nfrom pkg.core import charge\n\n\n"
+                "class T(unittest.TestCase):\n    def test_charge(self):\n"
+                "        self.assertEqual(charge(10), 10)\n"
+            )
+            section = engine.analyze_path(root)
+        self.assertEqual(section["suite"]["exit_code"], 0, section["suite"])
+        self.assertGreater(section["suite"]["tests_run"], 0, "the baseline suite did not run")

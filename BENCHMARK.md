@@ -111,7 +111,7 @@ product thesis: a 79-item list of maybes is worse than a 63-item list of proofs.
 | Faultline analysis, 358 mutants at 6 jobs | 13.7 |
 | ground-truth audit (18 labels) | 3.4 |
 | precision audit (27 findings) | 8.1 |
-| Faultline's own suite (98 tests) | 25.0 |
+| Faultline's own suite (104 tests) | 22.4 |
 
 The whole gate is under 30 s on an M-series laptop, which is what makes it usable on every PR.
 
