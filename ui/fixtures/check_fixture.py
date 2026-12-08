@@ -18,7 +18,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 FIXTURE = HERE / "demo-report.json"
 FIXTURE_JS = HERE / "demo-report.js"
-NOTES = HERE.parent.parent / "docs" / "UI-NOTES.md"
+ROOT = HERE.parent.parent
+NOTES = ROOT / "docs" / "UI-NOTES.md"
+sys.path.insert(0, str(ROOT))
+
+from scripts.make_sample_report import check_js_twin  # noqa: E402
 
 # The five edit classes the matrix has columns for. `mock_bypass` is deliberately absent: it is a
 # property of the *test* (the function is patched out), not a kind of edit, so it shows as a badge
@@ -345,9 +349,10 @@ def check_documented_paths(report: dict) -> None:
     if not NOTES.exists():
         return
     text = NOTES.read_text(encoding="utf-8")
-    marker = "This is the exact list"
+    marker = "## What the UI reads from the report"
     start = text.find(marker)
     if start == -1:
+        fail("docs/UI-NOTES.md", "missing the documented JSON path section")
         return
     start = text.find("```", start)
     end = text.find("```", start + 3)
@@ -452,27 +457,11 @@ def check_trust_scores(report: dict) -> None:
             metrics_checked[f"report.repos[{i}].trust_score (recomputed)"] = 1
 
 
-def check_js_wrapper(report: dict) -> None:
-    """demo-report.js must carry the same object, or the file:// demo lies."""
-    if not FIXTURE_JS.exists():
-        fail("ui/fixtures/demo-report.js", "missing (the file:// demo needs it)")
-        return
-    text = FIXTURE_JS.read_text(encoding="utf-8")
-    marker = "window.FAULTLINE_REPORT = "
-    start = text.find(marker)
-    if start == -1:
-        fail("ui/fixtures/demo-report.js", f"does not contain {marker!r}")
-        return
-    body = text[start + len(marker):].strip()
-    if body.endswith(";"):
-        body = body[:-1]
+def check_js_wrapper(json_text: str) -> None:
     try:
-        wrapped = json.loads(body)
-    except json.JSONDecodeError as exc:
-        fail("ui/fixtures/demo-report.js", f"embedded JSON does not parse: {exc}")
-        return
-    if wrapped != report:
-        fail("ui/fixtures/demo-report.js", "differs from fixtures/demo-report.json; regenerate it")
+        check_js_twin(json_text, FIXTURE_JS.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        fail("ui/fixtures/demo-report.js", str(exc))
 
 
 def main() -> int:
@@ -480,7 +469,8 @@ def main() -> int:
         print(f"FAIL  {FIXTURE} does not exist", file=sys.stderr)
         return 1
     try:
-        report = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        json_text = FIXTURE.read_text(encoding="utf-8")
+        report = json.loads(json_text)
     except json.JSONDecodeError as exc:
         print(f"FAIL  {FIXTURE} is not valid JSON: {exc}", file=sys.stderr)
         return 1
@@ -489,7 +479,7 @@ def main() -> int:
         return 1
 
     check_report(report)
-    check_js_wrapper(report)
+    check_js_wrapper(json_text)
     check_documented_paths(report)
     check_trust_scores(report)
 

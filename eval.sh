@@ -5,9 +5,9 @@
 #                          (ui/report.* and ui/metrics.json are generated and gitignored)
 #   ./eval.sh --fast       corpus + score only (skips the tool's own test suite)
 #   ./eval.sh --check      verify a previous run reproduces identical metrics
-#   ./eval.sh --only a b    limit the corpus to the named fixtures
+#   ./eval.sh --only a b   analyse named fixtures; skip full-corpus sample/doc/metric gates
 #
-# Exit code 0 means: the tool ran, every gate passed, and the metrics were reproducible.
+# A subset run reports subset metrics; only the full corpus can verify the published numbers.
 set -uo pipefail
 
 cd "$(dirname "$0")" || exit 1
@@ -22,6 +22,10 @@ while [ $# -gt 0 ]; do
     --check) MODE="check" ;;
     --only)
       shift
+      if [ $# -eq 0 ] || [ "${1#--}" != "$1" ]; then
+        echo "eval.sh: --only needs at least one fixture name" >&2
+        exit 2
+      fi
       while [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; do
         ONLY+=("$1")
         shift
@@ -75,7 +79,19 @@ step "3. recall ground truth audit (independent of the mutator)"
 "$PYTHON" scripts/verify_gt_escapes.py "${ONLY[@]+"${ONLY[@]}"}" || fail "ground-truth audit"
 
 step "4. precision audit (every claimed escape, re-applied literally)"
-"$PYTHON" scripts/verify_findings.py ui/report.json --write ui/precision.json || fail "precision audit"
+AUDIT="$WORK_ROOT/precision.json"
+if ! "$PYTHON" scripts/verify_findings.py ui/report.json --write "$AUDIT"; then
+  # The auditor returns nonzero for zero confirmations. A hardened-only selection can
+  # legitimately contain no proven escapes to audit. Never excuse a failed confirmation.
+  [ ${#ONLY[@]} -gt 0 ] && "$PYTHON" - "$AUDIT" <<'PY' || fail "precision audit"
+import json, pathlib, sys
+audit = json.loads(pathlib.Path(sys.argv[1]).read_text())
+report = json.loads(pathlib.Path("ui/report.json").read_text())
+sys.exit(not (audit["auditable"] == 0 and report["summary"]["real_escapes"] == 0))
+PY
+  echo "precision: n/a (no proven escapes in this selection)"
+fi
+cp "$AUDIT" ui/precision.json || fail "saving the precision audit"
 
 step "5. benchmark score vs ground truth"
 "$PYTHON" scripts/score.py --report ui/report.json --write ui/metrics.json "${ONLY[@]+"${ONLY[@]}"}" || fail "scoring"
@@ -83,22 +99,23 @@ step "5. benchmark score vs ground truth"
 step "6. fold the benchmark metrics into the report the UI reads"
 "$PYTHON" scripts/merge_metrics.py ui/report.json ui/metrics.json || fail "merging metrics"
 
-step "7. the committed UI sample must be a real run"
-# ui/index.html falls back to ui/fixtures/demo-report.{json,js} on a fresh clone. Regenerate it
-# from this run, then prove the committed copy agrees — so the first thing a judge sees is never
-# stale again.
-"$PYTHON" scripts/make_sample_report.py || fail "writing the bundled sample"
-"$PYTHON" scripts/check_sample_report.py || fail "bundled sample vs the build"
+if [ ${#ONLY[@]} -eq 0 ]; then
+  step "7. compare the committed UI sample to the full run (read-only)"
+  "$PYTHON" scripts/check_sample_report.py || fail "bundled sample vs the build"
 
-step "7b. doc numbers must match the tool"
-# Ask unittest how many tests it actually runs; grepping `def test_` misses subTest cases.
-TESTS=$("$PYTHON" -c 'import unittest; print(unittest.TestLoader().discover("tests", top_level_dir=".").countTestCases())')
-"$PYTHON" scripts/check_doc_numbers.py "--tests=$TESTS" || fail "doc numbers"
+  step "7b. doc numbers must match the tool"
+  TESTS=$("$PYTHON" -c 'import unittest; print(unittest.TestLoader().discover("tests", top_level_dir=".").countTestCases())')
+  "$PYTHON" scripts/check_doc_numbers.py "--tests=$TESTS" || fail "doc numbers"
 
-step "9. metric gates"
-"$PYTHON" scripts/gate.py ui/metrics.json || fail "quality gates"
+  step "9. metric gates"
+  "$PYTHON" scripts/gate.py ui/metrics.json || fail "quality gates"
+else
+  step "7–9. full-corpus sample, doc numbers and quality gates skipped (--only)"
+fi
 
-if [ "$MODE" = "fast" ]; then
+if [ ${#ONLY[@]} -gt 0 ]; then
+  step "10. tool tests (skipped: doc contract tests require full-corpus outputs)"
+elif [ "$MODE" = "fast" ]; then
   step "10. tool tests (skipped: --fast)"
 else
   step "10. Faultline's own test suite"
@@ -108,9 +125,9 @@ fi
 step "11. deterministic re-check"
 if [ "$MODE" = "check" ]; then
   cp ui/metrics.json "$WORK_ROOT/first.json"
-  "$PYTHON" -m faultline bench benchmarks/corpus --out "$WORK_ROOT/second" --jobs "$JOBS" >/dev/null \
+  "$PYTHON" -m faultline bench benchmarks/corpus --out "$WORK_ROOT/second" --jobs "$JOBS" ${ONLY_ARGS[@]+"${ONLY_ARGS[@]}"} >/dev/null \
     || fail "second bench run"
-  "$PYTHON" scripts/score.py --report "$WORK_ROOT/second/report.json" --json > "$WORK_ROOT/second.json" \
+  "$PYTHON" scripts/score.py --report "$WORK_ROOT/second/report.json" --json "${ONLY[@]+"${ONLY[@]}"}" > "$WORK_ROOT/second.json" \
     || fail "second scoring run"
   "$PYTHON" scripts/compare_metrics.py "$WORK_ROOT/first.json" "$WORK_ROOT/second.json" \
     || fail "metrics are not reproducible"
@@ -123,11 +140,11 @@ step "done"
 "$PYTHON" - <<'PY'
 import json, pathlib
 metrics = json.loads(pathlib.Path("ui/metrics.json").read_text())
-print(f"escape precision : {metrics['escape_precision']:.3f}")
-print(f"escape recall    : {metrics['escape_recall']:.3f}")
-print(f"claim precision  : {metrics['claim_drift_precision']:.3f}")
-print(f"claim recall     : {metrics['claim_drift_recall']:.3f}")
-print(f"verdict accuracy : {metrics['verdict_accuracy']:.3f}")
+for label, key in (("escape precision", "escape_precision"), ("escape recall", "escape_recall"),
+                   ("claim precision", "claim_drift_precision"), ("claim recall", "claim_drift_recall"),
+                   ("verdict accuracy", "verdict_accuracy")):
+    value = metrics[key]
+    print(f"{label:17s}: {value:.3f}" if value is not None else f"{label:17s}: n/a")
 print(f"runtime          : {metrics['runtime_seconds']:.2f}s")
 print("")
 print("report -> ui/report.json, ui/report.js, ui/metrics.json")

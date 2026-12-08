@@ -19,7 +19,7 @@ Static, single page, no build step, no dependencies, no network calls.
 
 | file | role |
 |---|---|
-| `ui/fixtures/demo-report.json` | copy of a real `./eval.sh` run, `faultline/report@1`. Written by `scripts/make_sample_report.py`; `scripts/check_sample_report.py` fails the build if it ever disagrees with a fresh run (only `generated_at`, `runtime_seconds` and `duration` are ignored, because they change between identical runs). Its `sample` key lists the fields the check ignores. |
+| `ui/fixtures/demo-report.json` | A full `faultline/report@1` benchmark run, including its measured timings and sample provenance. `scripts/check_sample_report.py` compares it to the new run without writing either fixture. |
 | `ui/fixtures/demo-report.js` | the same object as `window.FAULTLINE_REPORT = {...}`, so the sample works from `file://` where `fetch` is blocked |
 | `ui/fixtures/check_fixture.py` | asserts every JSON path the UI dereferences exists and is well-typed |
 
@@ -32,8 +32,12 @@ Static, single page, no build step, no dependencies, no network calls.
 
 The distinction matters: a committed `report.json` would change on every run and make the tree
 dirty after `./eval.sh`, but a committed *sample* must exist or the first thing a judge sees is an
-empty page. The sample is therefore a real run with its timings blanked, regenerated and
-verified by `./eval.sh` step 7.
+empty page. Step 7 compares the whole report, allowing only the generation timestamp, measured
+runtime and duration fields, and elapsed seconds in `Ran N tests in …s` unittest log lines to
+vary. The test counts, tracebacks, assertions and other log text still have to match. The JS
+assignment must contain the exact sample JSON, including its original timings and provenance.
+`--only` produces a partial report. It skips the sample, full-corpus gates and tool test suite
+(which checks the full-corpus docs). `--check --only …` repeats the same selection.
 
 ## Report loading
 
@@ -50,10 +54,8 @@ console for `report.js` / `report.json` is expected until `./eval.sh` has run on
 
 ## What the UI reads from the report
 
-Only fields from `docs/report-schema.md`; nothing is invented. Missing values degrade to
-`—`, a zero count, or a hidden section (`metrics` null hides the whole benchmark strip).
-This is the exact list, taken from a Proxy trace of a full session (every repo selected,
-every cell opened, every filter and metric tile used):
+The reader-side check resolves these documented paths against the sample. Optional fields and
+fallbacks are described below. Missing values can render as `—` or hide a section.
 
 ```
 report.fault_classes[].id                         report.fault_classes[].label
@@ -97,38 +99,20 @@ Container nodes (`repos[].suite`, `.counts`, `.failures`, `.claims`, `.repair`,
 `failures[].countertest`) are implied by their listed children. Every path here was checked
 to exist in `ui/fixtures/demo-report.json` by `check_fixture.py`.
 
-Conditionally read (only when the preferred field is missing, so a real report may or may
-not touch them): `repos[].test_command`, `repos[].suite.failed`.
-
-Read only if present, and absent from `docs/report-schema.md` — a live `./eval.sh` report
-carries them, the schema does not require them:
-
-| extra field | how the UI uses it |
-|---|---|
-| `failures[].description` | plain-English note, used only when `why` is absent |
-| `failures[].output_tail` | the mutant run's verbatim output in the "green suite" pane |
-| `failures[].exit_code` | the exit code quoted in that pane's verdict line |
-| `repos[].claim_counts`, `repos[].penalties` | ignored |
-
-Nothing else outside the schema is read, and no field is required to exist unless the
-schema marks it. A real report currently ships **no** `why` and **no** `countertest`, so the
-counter-test block simply does not render; the panel then shows `description` as the
-explanation and the mutant's own `output_tail` as the log.
-
-Present in the schema but not read by the UI at all: `summary.mutants_total`,
-`summary.invalid`, `summary.kill_rate`, `summary.equivalent_escapes`,
-`summary.mock_shadowed`, `summary.claims_verified`, `summary.claims_unverifiable`,
-`summary.projected_kill_rate`, `repos[].repair.countertests_verified`,
-`repos[].repair.countertests_rejected`.
+The mutant detail panel uses the run's `output_tail` and `exit_code` when available.
+When a mutant has a counter-test, the panel can show its snippet and verification result;
+otherwise there is no verified repair to show.
 
 ## Matrix semantics
 
-Rows are built from `repos[].failures` grouped by `file` + `function`, plus one row per
-`repos[].claims` entry (which lands in the `doc_metric_drift` column: `drift` renders as
-Escaped, `verified` as Killed, `unverifiable` as an empty cell). Columns are the six ids in
-`report.fault_classes` order. A cell holding several mutants shows the worst status
-(`survived` over `killed`) plus a count, and the detail panel gets a chip per mutant.
-The "escaped" figure under each row label is `survived / all mutants in that row`.
+The matrix has five columns: `sign_flip`, `threshold_flatten`, `early_return`,
+`boundary_off_by_one` and `doc_metric_drift` (documentation drift). Function rows group
+`repos[].failures` by file and function. When several mutants share a cell, a proven escape
+outranks a needs-review survivor, then a harmless rewrite, then a caught mutant.
+
+Each `repos[].claims` entry has its own row. In the documentation-drift column, the cell reads
+**VERIFIED** when code agrees with the claim and **DRIFT** when it disagrees. An unverifiable
+claim leaves the cell empty; claim rows are not mutant catches or escapes.
 
 ## Accessibility
 
@@ -151,16 +135,16 @@ The "escaped" figure under each row label is `survived / all mutants in that row
 - Warm neutral paper with one blue accent; crimson/green appear only for audit status.
 - Score uses tabular numerals (`font-variant-numeric: tabular-nums`) at display size.
 - Diffs and logs use a monospace stack with `+`/`-` lines coloured *and* prefixed.
-- The demo report's numbers are internally consistent: 23 injected bugs (8 killed, 15
-  survived, 1 of those an equivalent mutant, 2 invalid), 12 claims (6 verified, 5 drifted,
-  1 unverifiable). Every total is recomputed from the repo rows by `check_fixture.py`, and
-  each `trust_score` was derived with the formula published in `README.md`.
+- `check_fixture.py` recomputes the sample's trust scores and checks that its survivor count
+  agrees with its per-mutant records.
 
 ## Regenerating the sample
 
-```sh
-python3 ui/fixtures/check_fixture.py    # validates both fixture files
-```
+If a full `./eval.sh` stops at step 7, review the differences against `ui/report.json` first.
+For an intended change, refresh both files explicitly and re-run the checks:
 
-`demo-report.js` is `demo-report.json` wrapped in the global; regenerate it with
-`json.dumps(report, indent=2)` if you edit the JSON, and the checker will catch the drift.
+```sh
+python3 scripts/make_sample_report.py   # from the full, metrics-merged ui/report.json
+python3 scripts/check_sample_report.py  # compare with the build; no writes
+python3 ui/fixtures/check_fixture.py    # validate the reader contract and JS twin
+```
