@@ -3,11 +3,12 @@
 **Your AI wrote the code and the tests. The tests are green. Faultline finds out what that
 green light is worth.**
 
-Faultline opens a pull request, breaks the code on purpose in the ways AI coding agents break
-it, and then runs the PR's own test suite against every break. Whatever still passes is a bug
-that shipped with a green CI badge. It then checks the README against the code, because prose
-is not compiled, and it writes the test that pins down each escaped behaviour — after proving
-that it passes on the original and fails on the broken copy.
+Faultline makes a deliberate edit to a copy of the PR and runs its tests. If they still pass,
+it probes the original and edited code with the same inputs. A changed result is evidence of
+behaviour the tests missed; an inconclusive probe goes to review. Faultline also checks README
+promises against the code and shows a counter-test only after running it against both copies.
+
+![Billing PR: all 13 tests pass, but eight edits change behaviour the tests miss. Trust score: 71/100.](docs/img/billing-report.png)
 
 ```
  358 mutants injected across 7 AI-written PRs   →  279 caught  →  79 escaped the suite
@@ -42,10 +43,11 @@ adds to that question.
 
 Mutation testing has existed for decades, and it does answer "do the tests notice a change?".
 Faultline is aimed at a narrower and more current question: ***does this specific AI-written PR
-deserve to be trusted?*** So it reports along the six failure signatures that AI PRs actually
-show (sign flips, flattened thresholds, mock bypasses, early returns, off-by-one boundaries,
-doc-metric drift), it refuses to call a survivable mutant a bug until it has proved behaviour
-changed, and it treats the README as part of the artifact under test.
+deserve to be trusted?*** So it reports along the five kinds of edit that AI PRs actually get
+wrong (sign flips, flattened thresholds, early returns, off-by-one boundaries, doc-metric drift),
+marks functions the tests mock out with a `MOCKED` badge, refuses to call a survivable mutant a
+bug until it has proved behaviour changed, and treats the README as part of the artifact under
+test.
 
 ## The 30-second version
 
@@ -97,7 +99,7 @@ python3 -m faultline scan . --base origin/main   # review a PR: only its changed
 ```
 
 `--test-cmd` takes the command the project already uses; without it, Faultline guesses pytest
-when it sees `pyproject.toml`/`conftest.py` and unittest otherwise. `--out` writes the same
+only when project markers suggest it and that interpreter has pytest installed. Otherwise it uses unittest discovery. `--out` writes the same
 report schema the UI reads, so a scan of any repository can be opened in the matrix.
 
 ### Use it on your PR
@@ -110,7 +112,8 @@ python3 -m faultline scan . --base origin/main --test-cmd "python -m pytest -q"
 ```
 
 Faultline runs `git diff -U0 origin/main...HEAD`, keeps the **new side** of every hunk, and
-breaks only those lines. Output leads with what it scoped to:
+breaks only those lines. Claim checks still consider the package's README and docstrings;
+separate fixture projects are analysed when selected directly. Output leads with the mutation scope:
 
 ```
   scope  : 1 changed lines in 1 file(s) since origin/main — 1 mutants on them
@@ -185,12 +188,15 @@ score = 100
       − 100 × (1 − detection)                               # the silent-regression gap
       −  10 × mock_shadowed / considered                    # tests that patch the code they test
       −  12 × drifted_claims / total_claims                 # README promises vs code
-      −   5 if the suite was already red before mutation
 clamp to 0…100
 
-verdict:  =100 HARDENED    ≥85 MOSTLY TESTED    else FALSE GREEN
+verdict:   ≥95 HARDENED    ≥85 MOSTLY TESTED    else FALSE GREEN
 grade:    A+ ≥95  A ≥90  B ≥80  C ≥70  D ≥60  F <60
 ```
+
+This formula requires a green baseline with at least one test. If the original tests fail or
+none run, `scan` skips mutation and exits 2. A green suite with no considered edits (or fewer
+than three and still-unproven survivors) gets **INSUFFICIENT EVIDENCE**, not a passing grade.
 
 Read it as *"of the behavioural changes Faultline could both inject and prove, what share did
 this PR's own tests catch?"* Two categories are deliberately excluded from the score and
@@ -203,9 +209,9 @@ reported separately instead:
   so they are listed as "cannot confirm" rather than counted against the score. This is why the
   score is a lower bound on the risk, not an upper bound.
 
-**Kill Matrix.** Rows are the functions and README claims, columns are the five edit classes
-(plus a claim-drift column).
-Green = the suite caught it. Crimson = it survived, i.e. a false green. Click a cell to see the
+**Kill Matrix.** Four columns cover code edits; the fifth checks documented claims.
+Function rows distinguish caught edits, proven escapes, harmless rewrites and edits needing
+review. Claim rows say whether the prose agrees with the code. Click a cell to see the
 three-line sabotage diff next to the deceptive test log.
 
 **Plain-English explanations.** Every cell carries a sentence written for someone who does not
@@ -261,12 +267,13 @@ false-green) and **hardened** (same feature, genuinely tested) pairs:
 Ground truth is written by hand *before* the tool runs, and then **audited** rather than
 trusted: `scripts/verify_gt_escapes.py` re-applies each labelled edit with plain text
 replacement and requires the suite to stay green *and* the behaviour to change. A label that
-fails is deleted, not excused. Separately, `scripts/verify_findings.py` replays **every** escape
-the tool claims and confirms it with its own probe grid, so precision is measured, not asserted.
+fails is deleted, not excused. Separately, `scripts/verify_findings.py` replays the callable findings with its own probe grid.
+Of 41 proven changes, 32 have callable targets. The other 9 are module constants and are outside
+this independent precision estimate. Another 22 survivors need review and are not claimed as bugs.
 
 | metric | value | how it is measured |
 |---|---:|---|
-| escape precision | **1.000** | 32 of 32 auditable escapes re-applied and confirmed, 0 refuted (see the breakdown below) |
+| escape precision | **1.000** | 32 of 32 auditable escapes re-applied and confirmed, 0 refuted (9 module-constant findings not independently checked) |
 | escape recall | **0.944** | 17/18 labelled signature bugs found |
 | claim-drift precision | **1.000** | 10/10 flagged README claims really drift |
 | claim-drift recall | **1.000** | 10/10 labelled drifts flagged |
@@ -277,7 +284,7 @@ the tool claims and confirms it with its own probe grid, so precision is measure
 `scripts/gate.py` fails the build if precision drops below 0.95, recall below 0.80, or the
 weak/hardened fixtures stop separating, and `scripts/check_doc_numbers.py` fails it if any number
 quoted in the docs (including this table) disagrees with `ui/metrics.json`. Details, including what the naive baseline scores
-(0.378 precision) and the fixtures the audit rejected during development, are in
+(41 proven changes among 79 survivors) and the fixtures the audit rejected during development, are in
 [`BENCHMARK.md`](BENCHMARK.md).
 
 ## Limitations (please read these before trusting the score)
@@ -312,16 +319,17 @@ written by AI coding agents under the entrant's direction. The entrant chose the
 chose and approved the idea, wrote the acceptance criteria, directed each agent's work and
 reviewed every result; the entrant did not hand-write the implementation.
 
-| tool | provider / harness | what it did |
-|---|---|---|
-| **DeepSeek V4.1 Flash** (DeepSeek-Hive) | DeepSeek, via the Paseo / pi agent harness | Implementation of `faultline/*`, `scripts/*`, `tests/*` and `eval.sh`; first drafts of the seven corpus fixtures (`benchmarks/corpus/*`) and the report UI (`ui/index.html`, `styles.css`, `app.js`) from written specs; and a second pass fixing the review items below. |
-| **Claude Opus 5.5** | Anthropic, via the pi agent harness | The design spec (`DESIGN.md`), the corpus authoring spec (`docs/corpus-spec.md`) and report schema (`docs/report-schema.md`), the Devpost page copy (`docs/DEVPOST.md`) and the demo video script (`docs/DEMO.md`). It also wrote a blind mock-judging review of the first build, which is what the fixes after the first commit respond to (that review is working material, not part of the submission). |
-| **Google Antigravity agent** | Google, via Antigravity | Early orchestration: repo scaffolding, the acceptance-criteria drafts and the initial task breakdown. |
-| **Paseo / pi agent harness** | orchestration harness | Running, coordinating and isolating the agents above (worktree isolation, per-agent prompts, subagent fan-out). |
-| **Python standard library only** | — | The product itself. No PyPI package, no API, no template, no dataset, no font, no icon is used at runtime. |
+| Tool | Contribution |
+|---|---|
+| DeepSeek V4.1 Flash (DeepSeek-Hive) | Implemented the mutation engine, tests, benchmark fixtures and first report UI from project specs. |
+| GPT-6.2 Astra | Implemented and verified corrections from blind judging, including report checks and presentation fixes. |
+| Claude Opus 5.5 | Drafted design and corpus specs, the submission copy and demo script; independently reviewed the public clone. |
+| Gemini 4 Neon; Google Antigravity | Neon coordinated the build and verification. Antigravity supported early scaffolding and task planning. |
+| Paseo / pi | Ran and coordinated the coding agents. |
+| ego-browser | Checked the report in a browser and captured the Devpost gallery at desktop and phone widths. |
+| macOS `say`; FFmpeg | Synthesised the narration and assembled the demo video. |
 
-No GPT-6.2 "Astra" model was used on this project. No GitHub Copilot, Cursor or ChatGPT session
-was used either. Nothing in the tool calls a language model at runtime.
+The analysis runs locally and does not call a language model.
 
 **What that means for the claims in this README, honestly.** Several parts of this project are
 only trustworthy because the agents were checked rather than believed:
@@ -368,7 +376,7 @@ scripts/
   check_doc_numbers.py   fails the build when a doc quotes a number the tool disagrees with
   field.sh               runs the real tool on public repos at pinned commits (needs network)
 examples/                 a copy-paste GitHub Action (not enabled here)
-tests/                  104 tests: mutator, the inject→run→prove→repair chain, claims, scoring
+tests/                  117 tests: mutator, the inject→run→prove→repair chain, claims, scoring
 ui/                      standalone static report (no build step, no network)
 docs/                    report schema, internal contracts, corpus authoring spec
 DESIGN.md                why the kill matrix looks the way it does

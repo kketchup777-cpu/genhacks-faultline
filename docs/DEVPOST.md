@@ -61,7 +61,7 @@ crimson cell to see the broken line next to the passing test log.
 
 Example from our benchmark: a billing PR with **13 of 13 tests passing**. Faultline made 40
 broken copies and the tests caught 27. Of the 13 that got through, 8 really change behaviour.
-One example: change `days_late > 0 and balance > 0` to `or` and an invoice that is already paid
+One example: change `days_late > 0 and balance > 0` to `or` and even a balance that is not yet due
 counts as past due, but every test still passes. The README promises fees "capped at $250";
 the code says `FEE_CAP = 25.00`. Trust score: 71/100, FALSE GREEN. The well-tested version of the
 same feature scores 96/100, HARDENED.
@@ -79,8 +79,8 @@ same feature scores 96/100, HARDENED.
   gate, a retry queue, a double-entry ledger). Each has hand-written ground truth listing the
   bugs that should escape and the README claims that should drift.
 - **Checking our own numbers.** `./eval.sh` runs the whole pipeline and fails if quality drops.
-  Two audit scripts share no code with the mutator. One re-applies every reported escape with
-  plain text replacement and confirms the tests still pass and the behaviour changes. The other
+  Two audit scripts share no code with the mutator. One re-applies callable findings with
+  plain text replacement and checks whether the tests still pass and the behaviour changes. The other
   does the same for every ground-truth label, so a label the fixture's tests can actually catch
   gets removed.
 
@@ -93,7 +93,7 @@ Results from `./eval.sh` (reproducible with `./eval.sh --check`):
 | README drift precision / recall | 1.000 / 1.000 (10 of 10) |
 | correct verdict, weak vs hardened | 7 of 7 |
 | gap between lowest hardened and highest weak trust score | +19 points |
-| reporting every survivor, as plain mutation testing does | 41 of 79 survivors are proven regressions (0.519 precision) |
+| reporting every survivor, as plain mutation testing does | 41 of 79 survivors are proven regressions (0.519 proven share) |
 
 
 ## Challenges we ran into
@@ -119,7 +119,7 @@ Results from `./eval.sh` (reproducible with `./eval.sh --check`):
 - Every finding is a real broken copy that really passed the real tests. Nothing is a model's
   opinion, and no language model runs at runtime.
 - One command (`./eval.sh`) reproduces every number on this page offline with no dependencies to
-  install: about 25 seconds with `--fast`, about 50 seconds including the tool's own 104 tests.
+  install: about 25 seconds with `--fast`, about 50 seconds including the tool's own tests (timings depend on the machine).
 - It tells good tests from bad: every hardened fixture scores above every weak one, with a
   19-point gap.
 
@@ -162,16 +162,17 @@ idea, wrote the acceptance criteria, directed each agent's work and reviewed eve
 entrant did not hand-write the implementation. That is disclosed plainly because this project is
 about checking agent output — the disclosure should survive the same scrutiny we apply to a PR.
 
-| tool | provider / harness | what it did |
-|---|---|---|
-| DeepSeek V4.1 Flash (DeepSeek-Hive) | DeepSeek, via the Paseo / pi agent harness | Implementation of `faultline/*`, `scripts/*`, `tests/*`, `eval.sh`; first drafts of the seven benchmark fixtures and the report UI from written specs; and the later fixes |
-| Claude Opus 5.5 | Anthropic, via the pi agent harness | Design spec (`DESIGN.md`), the corpus authoring spec and report schema, this project page and the demo video script; also an internal mock-judging review of the first build |
-| Google Antigravity agent | Google, via Antigravity | Early orchestration: repo scaffolding, initial task breakdown and acceptance-criteria drafts |
-| Paseo and pi | agent orchestration harness | Running, coordinating and isolating the agents above (worktree isolation, per-agent prompts, subagent fan-out) |
-| Playwright with Google Chrome | Microsoft / Google | Screenshots and click-through checks of the UI during review (not part of the product) |
+| Tool | Contribution |
+|---|---|
+| DeepSeek V4.1 Flash (DeepSeek-Hive) | Implemented the mutation engine, tests, benchmark fixtures and first report UI from project specs. |
+| GPT-6.2 Astra | Implemented and verified corrections from blind judging, including report checks and presentation fixes. |
+| Claude Opus 5.5 | Drafted design and corpus specs, the submission copy and demo script; independently reviewed the public clone. |
+| Gemini 4 Neon; Google Antigravity | Neon coordinated the build and verification. Antigravity supported early scaffolding and task planning. |
+| Paseo / pi | Ran and coordinated the coding agents. |
+| ego-browser | Checked the report in a browser and captured the Devpost gallery at desktop and phone widths. |
+| macOS `say`; FFmpeg | Synthesised the narration and assembled the demo video. |
 
-No GPT-6.2 "Astra" model was used on this project, and no GitHub Copilot, Cursor or ChatGPT
-session was used either.
+The analysis runs locally and does not call a language model.
 
 No language model is called when Faultline runs. Counter-tests come from executing the original
 code, and every one is run against both the original and the broken copy before it is shown.
@@ -184,13 +185,13 @@ mutmut and Stryker exist; Faultline's code is our own and does not use or copy t
 ## Links
 
 - Code: `https://github.com/kketchup777-cpu/genhacks-faultline`
-- Demo video: see the Devpost video field (YouTube, embedding on, 2:45 per `docs/DEMO.md`)
+- Demo video: 2:24 render. Use its embeddable URL in the Devpost video field.
 - Try it: `git clone https://github.com/kketchup777-cpu/genhacks-faultline && cd genhacks-faultline && ./eval.sh` (Python 3.11+, nothing else)
 
 ## Image gallery (in this order)
 
-1. Trust card plus the top of the Kill Matrix for `billing-fees` (1440×900 crop).
-2. Drill-down panel: the `and` → `or` edit on `is_past_due` next to `Ran 13 tests … OK`.
-3. Claim drift row: "capped at $250" vs `FEE_CAP = 25.00`.
-4. Terminal: tail of `./eval.sh --fast` with `all gates passed`.
-5. Weak vs hardened side by side: 77 FALSE GREEN vs 100 HARDENED.
+1. [Billing report](img/billing-report.png) — 13 green tests, 8 proven escapes.
+2. [Counter-test](img/counter-test.png) — the `and` → `or` edit, its passing test log and the assertion that catches it.
+3. [Claim drift](img/claim-drift.png) — the documented $250 cap against `FEE_CAP = 25`.
+4. [Benchmark](img/benchmark.png) — the score gap and the accuracy measures.
+5. [Phone view](img/mobile.png) — the same report at a 390-pixel viewport.

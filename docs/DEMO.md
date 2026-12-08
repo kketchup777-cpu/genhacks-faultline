@@ -1,6 +1,6 @@
 # Faultline demo video script
 
-Target length **2:45** (hard limit 3:00). Upload to YouTube or Vimeo with embedding turned on.
+Rendered duration: **2:24** (hard limit 3:00). The beats below are recording notes, not playback timecodes. Upload to YouTube or Vimeo with embedding turned on.
 Show the project working; no slides longer than 5 seconds.
 
 Recording setup:
@@ -84,8 +84,7 @@ OK
 
 **Voice-over:**
 > "Here's one. `is_past_due` should need both: the invoice is late *and* money is owed.
-> Change `and` to `or`, and an invoice that's already paid but a few days old counts as
-> past due. The suite still passes. Left side, the break. Right side, the test log
+> Change `and` to `or`, and even a balance that isn't due yet counts as past due. The suite still passes. Left side, the break. Right side, the test log
 > saying everything is fine."
 
 4. Scroll to the counter-test block in the same panel.
@@ -156,11 +155,10 @@ all gates passed
 
 **Voice-over:**
 > "Same feature, with a test suite that actually pins the behaviour: ninety-six out of one
-> hundred, and the two edits that still survive are both unpinned *constant values* rather than
+> hundred, and the two proven escapes are both unpinned *constant values* rather than
 > logic the suite should have caught. Across seven benchmark PRs, every hardened suite scores
-> above every weak one, by at least nineteen points. Every escape Faultline reports is re-applied
-> by a separate audit script that shares no code with the mutator, and one command reproduces all
-> of these numbers."
+> above every weak one, by at least nineteen points. A separate audit checks the findings it can call. The constant edits are
+> outside that check. One command reproduces the numbers."
 
 Two honest caveats, say one of them, not both:
 
