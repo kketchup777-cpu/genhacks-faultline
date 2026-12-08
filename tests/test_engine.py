@@ -13,8 +13,9 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from faultline import claim_drift, engine, report
+from faultline import claim_drift, diffscope, engine, report
 
 WEAK_MODULE = '''
 """Wind abort gate."""
@@ -270,20 +271,19 @@ class SelfScanTests(unittest.TestCase):
         self.assertTrue(odd, "no non-numeric cap-like constant left to exercise the guard")
 
     def test_own_repository_scan_reaches_a_report(self) -> None:
-        # Whole-repo, no --base: the broadest path and the one a first-time user runs. The test
-        # command names one module rather than the whole suite, because pointing it at the suite
-        # would re-enter this test and recurse.
+        # Exercise a real self-scan without recursively running this test. Bound the mutation
+        # scope to one real constant, so the same test is cheap inside a target sandbox with no .git.
         root = Path(__file__).resolve().parent.parent
-        section = engine.analyze_path(
-            root,
-            test_command=[sys.executable, "-m", "unittest", "tests.test_mutator", "-q"],
-        )
+        source = 'faultline/engine.py'
+        line = next(i for i, text in enumerate((root / source).read_text().splitlines(), 1)
+                    if text.startswith('TEST_TIMEOUT ='))
+        scope = diffscope.DiffScope('test-base', 'test-head', {source: {line}})
+        spec = engine.RepoSpec('self', 'Self scan', 'unknown', '', '',
+                               [sys.executable, '-m', 'unittest', 'tests.test_mutator', '-q'], root)
+        section = engine.analyze_repo(spec, jobs=1, scope=scope)
+        self.assertTrue(section['suite_green'], section['suite'])
         self.assertIn("counts", section)
         self.assertGreater(section["suite"]["tests_run"], 0, "own suite did not run")
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class UntestedBaselineTests(unittest.TestCase):
@@ -329,6 +329,28 @@ class UntestedBaselineTests(unittest.TestCase):
             self._section(tests_run=0, exit_code=0, killed=0, survivors=5, proof="unproven")
         )
         self.assertNotIn("caught all", section["headline"])
+        self.assertFalse(section['suite_green'])
+        self.assertEqual((section['trust_score'], section['grade'], section['verdict']),
+                         (0, 'F', report.STATE_UNTESTED_VERDICT))
+
+    def test_invalid_baseline_skips_mutation(self) -> None:
+        for red in (False, True):
+            with self.subTest(red=red), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                if red:
+                    (root / 'test_broken.py').write_text(
+                        'import unittest\nclass T(unittest.TestCase):\n'
+                        '    def test_red(self): self.fail("baseline failure")\n'
+                    )
+                with (patch.object(engine.mutator, 'generate_mutants') as generate,
+                      patch.object(engine.runner, 'run_mutants') as run):
+                    section = engine.analyze_path(root, test_command=['{python}', '-m', 'unittest'])
+                generate.assert_not_called()
+                run.assert_not_called()
+                self.assertEqual(section['counts']['mutants'], 0)
+                self.assertEqual(section['verdict'], report.STATE_BASELINE_FAILED if red
+                                 else report.STATE_UNTESTED_VERDICT)
+                self.assertEqual((section['trust_score'], section['grade']), (0, 'F'))
 
     def test_caught_all_is_only_claimed_when_everything_was_caught(self) -> None:
         section = report.finalize_section(
@@ -344,18 +366,12 @@ class UntestedBaselineTests(unittest.TestCase):
         self.assertNotIn("caught all", section["headline"])
 
     def test_pytest_is_not_guessed_when_it_is_not_installed(self) -> None:
-        import importlib.util as finder
-
-        installed = finder.find_spec("pytest") is not None
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "pyproject.toml").write_text("[project]\nname='x'\n")
-            (root / "tests").mkdir()
-            command = engine._guess_command(root)
-        if installed:
-            self.assertIn("pytest", command)
-        else:
-            self.assertIn("unittest", command, "guessed pytest without checking it exists")
+            for available in (False, True):
+                with patch.object(engine, '_pytest_available', return_value=available):
+                    self.assertIn('pytest' if available else 'unittest', engine._guess_command(root))
 
     def test_pyproject_repo_without_pytest_still_runs_its_unittest_suite(self) -> None:
         # End to end: the exact shape of the blind-review repro (faultline itself has a
@@ -369,12 +385,17 @@ class UntestedBaselineTests(unittest.TestCase):
                 "FEE_CAP = 25.0\n\n\ndef charge(raw):\n    return min(raw, FEE_CAP)\n"
             )
             (root / "tests").mkdir()
-            (root / "tests" / "__init__.py").write_text("")
+            # unittest discovery must also work for a tests/ directory with no __init__.py.
             (root / "tests" / "test_core.py").write_text(
                 "import unittest\nfrom pkg.core import charge\n\n\n"
                 "class T(unittest.TestCase):\n    def test_charge(self):\n"
                 "        self.assertEqual(charge(10), 10)\n"
             )
-            section = engine.analyze_path(root)
+            with patch.object(engine, '_pytest_available', return_value=False):
+                section = engine.analyze_path(root)
         self.assertEqual(section["suite"]["exit_code"], 0, section["suite"])
-        self.assertGreater(section["suite"]["tests_run"], 0, "the baseline suite did not run")
+        self.assertEqual(section["suite"]["tests_run"], 1, "the baseline suite did not run")
+
+
+if __name__ == "__main__":
+    unittest.main()

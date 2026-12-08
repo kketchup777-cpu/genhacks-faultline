@@ -10,9 +10,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from faultline import report as report_mod
-from scripts import score as score_mod
+from scripts import check_doc_numbers as doc_numbers, score as score_mod
 
 
 def _failure(**overrides) -> dict:
@@ -135,21 +136,46 @@ class TrustScoreTests(unittest.TestCase):
         self.assertEqual(section["grade"], "F")
         self.assertLessEqual(section["trust_score"], 50)
 
-    def test_mock_shadowing_and_red_suite_reduce_the_score(self) -> None:
-        section = report_mod.finalize_section(
-            _section(
-                failures=[
-                    _failure(mutant_id="r::k", status="killed", proof="n/a"),
-                    _failure(mutant_id="r::s", proof="real", mock_shadowed=True),
-                ],
-                counts={"mutants": 2, "killed": 1, "survived": 1, "invalid": 0},
-                claims=[],
-                suite={"command": "x", "exit_code": 1, "tests_run": 5, "failed": 1, "green": False},
-            )
-        )
-        self.assertGreater(section["penalties"]["mock_shadowed"], 0)
-        self.assertEqual(section["penalties"]["suite_red"], 5.0)
-        self.assertLess(section["trust_score"], 100)
+    def test_red_baseline_cannot_earn_a_grade_even_with_kills(self) -> None:
+        section = report_mod.finalize_section(_section(
+            suite={"exit_code": 1, "tests_run": 5, "green": False},
+        ))
+        self.assertEqual((section['trust_score'], section['grade'], section['verdict']),
+                         (0, 'F', report_mod.STATE_BASELINE_FAILED))
+        self.assertNotIn('stays green', section['subline'])
+        summary = report_mod.build_report([section])['summary']
+        self.assertEqual(summary['verdict'], section['verdict'])
+        self.assertEqual(summary['headline'], section['headline'])
+
+    def test_mock_shadowing_penalizes_a_valid_baseline(self) -> None:
+        section = report_mod.finalize_section(_section(failures=[_failure(mock_shadowed=True)]))
+        self.assertGreater(section['penalties']['mock_shadowed'], 0)
+
+    def test_small_sample_with_unknown_survivors_cannot_endorse_the_suite(self) -> None:
+        for killed in (0, 1, 2, 3):
+            with self.subTest(killed=killed):
+                section = report_mod.finalize_section(_section(
+                    counts={'killed': killed, 'survived': 11, 'mutants': killed + 11},
+                    failures=[_failure(proof='unproven')] * 11, claims=[],
+                ))
+                self.assertEqual(section['considered'], killed)
+                self.assertEqual(section['needs_review'], 11)
+                self.assertNotIn('no mutant', section['headline'])
+                self.assertIn('11 need review', section['subline'])
+                if killed < 3:
+                    self.assertEqual((section['trust_score'], section['grade'], section['verdict']),
+                                     (0, 'N/A', report_mod.STATE_INSUFFICIENT))
+                    self.assertEqual(report_mod.build_report([section])['summary']['verdict'],
+                                     report_mod.STATE_INSUFFICIENT)
+                else:
+                    self.assertEqual(section['verdict'], 'HARDENED')
+
+    def test_no_mutations_yields_no_grade(self) -> None:
+        section = report_mod.finalize_section(_section(
+            counts={'killed': 0, 'survived': 0, 'mutants': 0}, failures=[],
+        ))
+        self.assertEqual(section['verdict'], report_mod.STATE_INSUFFICIENT)
+        self.assertIn('no mutant', section['headline'])
 
     def test_projected_kill_rate_counts_verified_countertests(self) -> None:
         section = report_mod.finalize_section(
@@ -406,19 +432,24 @@ class HygieneTests(unittest.TestCase):
 class DocNumberTests(unittest.TestCase):
     """F5: a doc number that disagrees with the tool must fail the build, not reach a judge."""
 
+    def setUp(self) -> None:
+        # The release gate always checks newly generated artifacts. The unit tests can also run
+        # in a fresh checkout, using the committed run as their report/metrics fixture.
+        root = doc_numbers.ROOT
+        if not any((root / 'ui' / name).exists() for name in ('report.json', 'metrics.json')):
+            ui = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'ui'
+            ui.mkdir()
+            sample = (root / 'ui' / 'fixtures' / 'demo-report.json').read_text()
+            (ui / 'report.json').write_text(sample)
+            (ui / 'metrics.json').write_text(json.dumps(json.loads(sample)['metrics']))
+            with patch.object(doc_numbers, 'ROOT', ui.parent):
+                self.values = doc_numbers.derived_values()
+        else:
+            self.values = doc_numbers.derived_values()
+
     def test_checker_flags_a_drifted_number(self) -> None:
-        import importlib.util
-        from pathlib import Path
-
-        root = Path(__file__).resolve().parent.parent
-        spec = importlib.util.spec_from_file_location(
-            "check_doc_numbers", root / "scripts" / "check_doc_numbers.py"
-        )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)  # type: ignore[union-attr]
-
-        values = module.derived_values()
-        checker = module.check(values, None)
+        values = self.values
+        checker = doc_numbers.check(values, None)
         self.assertEqual(checker.problems, [], "the committed docs must already agree")
 
         # Now lie in a doc the checker reads, and prove it notices.
@@ -444,19 +475,9 @@ class DocNumberTests(unittest.TestCase):
         transcripts, attach each to the fixture named in its own command line (not to whichever
         fixture appeared earlier in the file), and see every number in them.
         """
-        import importlib.util
-        from pathlib import Path
-
-        root = Path(__file__).resolve().parent.parent
-        spec = importlib.util.spec_from_file_location(
-            "check_doc_numbers", root / "scripts" / "check_doc_numbers.py"
-        )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)  # type: ignore[union-attr]
-
-        values = module.derived_values()
-        demo = (root / "docs" / "DEMO.md").read_text(encoding="utf-8")
-        found = module._demo_transcripts(demo, values["sections"])
+        values = self.values
+        demo = (doc_numbers.ROOT / 'docs' / 'DEMO.md').read_text(encoding='utf-8')
+        found = doc_numbers._demo_transcripts(demo, values['sections'])
         fixtures = [fixture for _numbers, fixture in found]
         self.assertIn("billing-fees", fixtures)
         self.assertIn("billing-fees-hardened", fixtures)
@@ -474,30 +495,12 @@ class DocNumberTests(unittest.TestCase):
 
     def test_the_committed_docs_have_no_stale_fixture_numbers(self) -> None:
         """The whole check, end to end: 81 numbers across five docs, none stale."""
-        import importlib.util
-        from pathlib import Path
-
-        root = Path(__file__).resolve().parent.parent
-        spec = importlib.util.spec_from_file_location(
-            "check_doc_numbers", root / "scripts" / "check_doc_numbers.py"
-        )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)  # type: ignore[union-attr]
-        checker = module.check(module.derived_values(), None)
+        checker = doc_numbers.check(self.values, None)
         self.assertEqual(checker.problems, [], "\n".join(checker.problems))
         self.assertGreaterEqual(checker.checked, 75, "the gate stopped covering as much")
 
     def test_equivalent_numbers_are_accepted(self) -> None:
-        import importlib.util
-        from pathlib import Path
-
-        root = Path(__file__).resolve().parent.parent
-        spec = importlib.util.spec_from_file_location(
-            "check_doc_numbers", root / "scripts" / "check_doc_numbers.py"
-        )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)  # type: ignore[union-attr]
-        checker = module.Checker({})
+        checker = doc_numbers.Checker({})
         self.assertTrue(checker.number_matches("1.000", 1.0))
         self.assertTrue(checker.number_matches("0.944", 0.9444))
         self.assertTrue(checker.number_matches("11", 11.34))
@@ -525,19 +528,15 @@ class BundledSampleTests(unittest.TestCase):
         self.assertEqual(shipped - corpus, set(), "the sample ships a fixture that does not exist")
 
     def test_sample_agrees_with_the_committed_corpus_numbers(self) -> None:
-        # Every trust score in the sample must be one the docs also quote.
-        import importlib.util
-
-        spec = importlib.util.spec_from_file_location(
-            "check_doc_numbers", self.root / "scripts" / "check_doc_numbers.py"
-        )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)  # type: ignore[union-attr]
-        values = module.derived_values()
-        for section in self.sample["repos"]:
-            built = values["sections"][section["id"]]
-            self.assertEqual(section["trust_score"], built["trust_score"], section["id"])
-            self.assertEqual(section["suite"]["tests_run"], built["suite"]["tests_run"], section["id"])
+        # A fresh clone has no generated report. Recompute the score from evidence and compare
+        # the verdict to the corpus manifest, not to another copy of the same sample.
+        for section in self.sample['repos']:
+            with self.subTest(repo=section['id']):
+                manifest = self.root / 'benchmarks' / 'corpus' / section['id'] / 'faultline.json'
+                expected = json.loads(manifest.read_text())['expected_verdict']
+                score = report_mod.trust_score(section)
+                self.assertEqual(section['trust_score'], score['trust_score'])
+                self.assertEqual(section['verdict'], expected)
 
     def test_sample_declares_what_the_check_ignores(self) -> None:
         self.assertIn("sample", self.sample)

@@ -28,11 +28,9 @@ def _print_repo(section: dict, verbose: bool) -> None:
     print("")
     print(f"{section.get('title', section.get('id'))}  [{section.get('kind')}]")
     print(f"  {section.get('one_liner', '')}")
-    print(
-        f"  suite : {section.get('suite', {}).get('tests_run', 0)} tests, "
-        f"exit {section.get('suite', {}).get('exit_code')} — "
-        f"{'green' if section.get('suite', {}).get('green') else 'red'}"
-    )
+    suite = section['suite']
+    baseline = ('green' if section['suite_green'] else 'red' if suite['tests_run'] else 'no tests counted')
+    print(f"  suite : {suite['tests_run']} tests, exit {suite['exit_code']} — {baseline}")
     scope = section.get("diff_scope")
     if scope:
         print(
@@ -46,12 +44,14 @@ def _print_repo(section: dict, verbose: bool) -> None:
     )
     print(
         f"  escaped: {section.get('real_escapes', 0)} proven regressions, "
-        f"{section.get('equivalent_escapes', 0)} equivalent rewrites ruled out"
+        f"{section.get('equivalent_escapes', 0)} equivalent on probes, "
+        f"{section.get('needs_review', 0)} need review"
     )
-    print(
-        f"  trust  : {section.get('trust_score')}/100 ({section.get('grade')}) — "
-        f"{section.get('verdict')}"
-    )
+    if section['verdict'] == report_mod.STATE_INSUFFICIENT:
+        print(f"  trust  : {section['verdict']} ({section['considered']} considered)")
+    else:
+        print(f"  trust  : {section['trust_score']}/100 ({section['grade']}) — {section['verdict']}")
+    print(f"           {section['headline']}")
     drift = [claim for claim in section.get("claims", []) if claim.get("status") == "drift"]
     print(f"  claims : {len(section.get('claims', []))} checked, {len(drift)} drifted")
     if not verbose:
@@ -64,7 +64,7 @@ def _print_repo(section: dict, verbose: bool) -> None:
             continue
         # A survivor the oracle could not drive is not an accusation. Labelling it ESCAPE here
         # while the UI calls the same row NEEDS REVIEW was the one place the CLI overstated.
-        label = "ESCAPE" if entry.get("proof") == "real" else "REVIEW"
+        label = "ESCAPE" if entry.get("proof") == "real" else "NEEDS REVIEW"
         print("")
         print(f"  {label}  {entry.get('fault_class')} / {entry.get('operator')} in {entry.get('function')}()")
         print(f"          {entry.get('file')}:{entry.get('line')}")
@@ -117,11 +117,17 @@ def cmd_scan(args: argparse.Namespace) -> int:
         print(f"report: {js_path}", file=sys.stderr)
     if args.json:
         print(json.dumps(section, indent=2))
-        return 0
-    _print_repo(section, verbose=not args.quiet)
-    print(f"  time   : {human_seconds(elapsed)}")
-    print("")
+    else:
+        _print_repo(section, verbose=not args.quiet)
+        print(f"  time   : {human_seconds(elapsed)}")
+        print("")
+    if not section['suite_green']:
+        print(f"faultline: {section['headline']}; mutation testing skipped", file=sys.stderr)
+        return 2
     if args.fail_under is not None:
+        if section['verdict'] == report_mod.STATE_INSUFFICIENT:
+            print("faultline: insufficient evidence to meet --fail-under", file=sys.stderr)
+            return 1
         score = int(section.get("trust_score", 0))
         if score < args.fail_under:
             print(
@@ -129,7 +135,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 1
-        print(f"faultline: trust score {score} meets --fail-under {args.fail_under}")
+        print(f"faultline: trust score {score} meets --fail-under {args.fail_under}", file=sys.stderr)
     return 0
 
 
@@ -157,7 +163,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
         print(f"report: {js_path}")
     if args.report_json:
         Path(args.report_json).write_text(json.dumps(built, indent=2) + "\n", encoding="utf-8")
-    return 0
+    return 0 if all(s['suite_green'] for s in built['repos']) else 2
 
 
 def cmd_operators(args: argparse.Namespace) -> int:
@@ -213,7 +219,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         metavar="SCORE",
-        help="exit 1 when the trust score is below SCORE (use in CI)",
+        help="exit 1 below SCORE or with insufficient evidence; invalid baselines always exit 2",
     )
     scan.add_argument(
         "--out",

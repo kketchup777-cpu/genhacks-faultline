@@ -8,12 +8,15 @@ show up as a mysterious benchmark number.
 from __future__ import annotations
 
 import ast
+import io
+import json
 import tempfile
 import textwrap
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from faultline import countertest, mutator, oracle, runner
+from faultline import cli, countertest, mutator, oracle, runner
 
 FIXTURE = {
     "pkg/__init__.py": "",
@@ -50,6 +53,17 @@ FIXTURE = {
 }
 
 COMMAND = ["{python}", "-m", "unittest", "discover", "-s", "tests", "-q"]
+
+
+class PytestSummaryTests(unittest.TestCase):
+    def test_quiet_pytest_counts_executed_tests_not_warnings_or_skips(self):
+        for output, code, counts in (
+            ("12 passed in 0.02s", 0, (12, 0)),
+            ("=== 1 failed, 3 passed, 2 skipped, 1 warning in 0.31s ===", 1, (4, 1)),
+            ("3 skipped in 0.04s", 0, (0, 0)),
+        ):
+            with self.subTest(output=output):
+                self.assertEqual(runner._parse_counts(output, "pytest", code), counts)
 
 
 class ChainTests(unittest.TestCase):
@@ -287,18 +301,48 @@ class FailUnderTests(unittest.TestCase):
     """`--fail-under` is the CI contract: a score below the threshold must exit non-zero."""
 
     def test_exit_code_tracks_the_threshold(self) -> None:
-        from faultline import cli
+        # Use a small real target instead of benchmarking the corpus twice in the unit suite.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for relpath, body in FIXTURE.items():
+                path = root / relpath
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(textwrap.dedent(body).lstrip('\n'))
+            for threshold, flag, expected in ((101, '--json', 1), (0, '--quiet', 0)):
+                with self.subTest(flag=flag), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()):
+                    code = cli.main(['scan', str(root), flag, '--jobs', '2', '--fail-under', str(threshold)])
+                    self.assertEqual(code, expected)
+                    if flag == '--json':
+                        self.assertLess(json.loads(out.getvalue())['trust_score'], threshold)
 
-        fixture = Path(__file__).resolve().parent.parent / "benchmarks" / "corpus" / "billing-fees"
-        if not fixture.exists():
-            self.skipTest("corpus fixture missing")
+    def test_invalid_baseline_exits_two_in_both_formats(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for flag, red in (('--quiet', False), ('--json', True)):
+                if red:
+                    (root / 'test_red.py').write_text('import unittest\nclass T(unittest.TestCase):\n'
+                                                      '    def test_red(self): self.fail()\n')
+                with self.subTest(flag=flag), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                    code = cli.main(['scan', str(root), flag, '--fail-under', '99', '--out', str(root/'out')])
+                    self.assertEqual(code, 2)
+                    self.assertIn('mutation testing skipped', err.getvalue())
+                    built = json.loads((root/'out'/'report.json').read_text())
+                    self.assertEqual(built['summary']['trust_score'], 0)
+                    if flag == '--json':
+                        self.assertEqual(json.loads(out.getvalue())['verdict'], 'BASELINE FAILED')
+                    else:
+                        self.assertIn('no tests counted', out.getvalue())
 
-        below = cli.main([
-            "scan", str(fixture), "--quiet", "--jobs", "4", "--fail-under", "101",
-        ])
-        self.assertEqual(below, 1, "a threshold above any possible score must fail")
+    def test_cli_labels_unknown_survivor_needs_review(self) -> None:
+        from faultline.report import finalize_section
 
-        above = cli.main([
-            "scan", str(fixture), "--quiet", "--jobs", "4", "--fail-under", "0",
-        ])
-        self.assertEqual(above, 0, "a threshold of 0 must pass")
+        section = finalize_section({
+            'title': 'target', 'suite': {'tests_run': 1, 'green': True, 'exit_code': 0},
+            'counts': {'killed': 1, 'survived': 1, 'mutants': 2},
+            'failures': [{'status': 'survived', 'proof': 'unproven'}],
+        })
+        with redirect_stdout(io.StringIO()) as out:
+            cli._print_repo(section, verbose=True)
+        self.assertIn('NEEDS REVIEW', out.getvalue())
+        self.assertIn('INSUFFICIENT EVIDENCE', out.getvalue())
+        self.assertNotIn('  ESCAPE ', out.getvalue())

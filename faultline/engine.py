@@ -103,29 +103,36 @@ def analyze_repo(
     command = materialize(spec.test_command)
 
     suite = runner.baseline_suite(repo_root, spec.test_command, timeout=TEST_TIMEOUT)
-    mutants = mutator.generate_mutants(
-        spec.id,
-        repo_root,
-        max_total=60 if scope is None else 400,
-        only_lines=scope.lines if scope is not None else None,
-    )
-    results = runner.run_mutants(
-        repo_root, mutants, spec.test_command, jobs=jobs, timeout=MUTANT_TIMEOUT
-    )
+    baseline_valid = suite.green and suite.tests_run > 0
+    results = []
+    if baseline_valid:
+        mutants = mutator.generate_mutants(
+            spec.id,
+            repo_root,
+            max_total=60 if scope is None else 400,
+            only_lines=scope.lines if scope is not None else None,
+        )
+        results = runner.run_mutants(
+            repo_root, mutants, spec.test_command, jobs=jobs, timeout=MUTANT_TIMEOUT, baseline=suite
+        )
 
     probe_cache: dict = {}
     failures: list[dict] = []
     real_survivors: list[tuple[runner.MutantResult, oracle.Evidence]] = []
-    survivors = equivalent = 0
+    survivors = 0
     for result in results:
-        if result.status in {"survived", "timeout"}:
+        if result.status == "timeout":
+            # A hanging suite did not stay green. It isn't evidence of a missed bug.
+            survivors += 1
+            failures.append(_record(result, oracle.Evidence(
+                status="unproven", probes=0, reason="mutant test run timed out"
+            )))
+        elif result.status == "survived":
             evidence = oracle.evaluate(repo_root, result.mutant, probe_cache)
             entry = _record(result, evidence)
             survivors += 1
             if evidence.status == "real":
                 real_survivors.append((result, evidence))
-            elif evidence.status == "equivalent":
-                equivalent += 1
             failures.append(entry)
         else:
             failures.append(_record(result))
@@ -164,7 +171,7 @@ def analyze_repo(
             "tests_run": suite.tests_run,
             "failed": suite.failed,
             "duration": round(suite.duration, 3),
-            "green": suite.green,
+            "green": baseline_valid,
             "output_tail": sanitize(suite.output_tail),
         },
         "counts": counts,
@@ -269,7 +276,8 @@ def _guess_command(repo_root: Path) -> list[str]:
     # to unittest is not a downgrade: it is the only command that can run here at all.
     if wants_pytest and _pytest_available():
         return ["{python}", "-m", "pytest", "-q"]
-    return ["{python}", "-m", "unittest", "discover", "-q"]
+    start = ["-s", "tests"] if (repo_root / "tests").is_dir() else []
+    return ["{python}", "-m", "unittest", "discover", *start, "-q"]
 
 
 def now() -> str:

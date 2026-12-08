@@ -121,32 +121,23 @@ def trust_score(section: dict) -> dict:
     claims_total = len(claims)
     claims_drifted = sum(1 for claim in claims if claim.get("status") == "drift")
     suite = section.get("suite", {})
-    suite_red = not suite.get("green", True)
+    valid = baseline_valid(suite)
 
     # Trust reads as "of the behavioural changes we could both inject and prove, what share did
     # this PR's own tests catch?" A suite that misses a third cannot be called 70% trustworthy,
     # so the gap is charged at full weight; mock shadowing and doc drift are discounts on top.
-    # A baseline that never ran is not evidence of anything. `considered` is 0 in that case, and
-    # treating `killed / considered` as 1.0 used to hand a broken repo 95/100 A+ HARDENED with the
-    # headline "the suite caught all N injected regressions" while nothing was killed. There is
-    # no score for "we could not run your tests": it is a different answer, not a low one.
-    untested = considered == 0 and not suite.get("green", False)
-    if untested:
-        score = 0
-        verdict = STATE_UNTESTED_VERDICT
-        grade = "F"
-        detection = 0.0
-        exposure = 0.0
-        shadow = 0.0
-        doc = 0.0
-        red = 0.0
+    exposure = shadow = doc = 0.0
+    if not valid:
+        score, grade = 0, "F"
+        verdict = STATE_BASELINE_FAILED if suite.get("tests_run", 0) else STATE_UNTESTED_VERDICT
+    elif not considered or (considered < MIN_CONSIDERED_WITH_UNKNOWN and unproven):
+        score, grade, verdict = 0, "N/A", STATE_INSUFFICIENT
     else:
-        detection = killed / considered if considered else 1.0
+        detection = killed / considered
         exposure = 100.0 * (1.0 - detection)
         shadow = 10.0 * mock_shadowed / max(1, considered)
         doc = 12.0 * claims_drifted / max(1, claims_total) if claims_drifted else 0.0
-        red = 5.0 if suite_red else 0.0
-        score = 100.0 - exposure - shadow - doc - red
+        score = 100.0 - exposure - shadow - doc
         score = max(0, min(100, int(round(score))))
 
         verdict = verdict_for(score)
@@ -164,16 +155,25 @@ def trust_score(section: dict) -> dict:
             "detection_gap": round(exposure, 2),
             "mock_shadowed": round(shadow, 2),
             "doc_drift": round(doc, 2),
-            "suite_red": round(red, 2),
+            "suite_red": 0.0,  # invalid baselines are not scored
         },
     }
 
 
-# The four states a kill-matrix cell can be in. The UI renders these directly; it never has to
-# infer a colour from `status` + `proof`, which is how unproven survivors ended up crimson.
-# A verdict, not a state: the repo's own suite could not be run, so there is nothing to score.
-# Distinct from FALSE GREEN, which means "we ran your tests and they were hollow".
+# These verdicts describe which evidence is missing, not the strength of the tests.
 STATE_UNTESTED_VERDICT = "SUITE DID NOT RUN"
+STATE_BASELINE_FAILED = "BASELINE FAILED"
+STATE_INSUFFICIENT = "INSUFFICIENT EVIDENCE"
+MIN_CONSIDERED_WITH_UNKNOWN = 3
+
+
+def baseline_valid(suite: dict) -> bool:
+    return (
+        suite.get("exit_code") == 0
+        and suite.get("green", True)
+        and suite.get("tests_run", 0) > 0
+    )
+
 
 STATE_KILLED = "killed"        # green: the suite failed, as it should
 STATE_ESCAPED = "escaped"      # crimson: proven behaviour change the suite did not catch
@@ -208,14 +208,14 @@ def finalize_section(section: dict) -> dict:
     failures = section.get("failures", [])
     suite = section.get("suite") or {}
     # Convenience flag for the headline logic below: did the repo's own suite actually pass?
-    section["suite_green"] = bool(suite.get("green", suite.get("exit_code") == 0))
+    section["suite_green"] = baseline_valid(suite)
     for entry in failures:
         entry["state"] = cell_state(entry)
         entry["state_label"] = STATE_LABELS[entry["state"]]
     survivors = [entry for entry in failures if entry.get("status") == "survived"]
     section["real_escapes"] = sum(1 for entry in survivors if entry.get("proof") == "real")
     section["equivalent_escapes"] = sum(1 for entry in survivors if entry.get("proof") == "equivalent")
-    section["unproven_escapes"] = sum(1 for entry in survivors if entry.get("proof") == "unproven")
+    section["unproven_escapes"] = sum(1 for entry in survivors if entry["state"] == STATE_REVIEW)
     section["mock_shadowed"] = sum(1 for entry in failures if entry.get("mock_shadowed"))
     killed = int(section.get("counts", {}).get("killed", 0))
     survived = int(section.get("counts", {}).get("survived", 0))
@@ -249,27 +249,32 @@ def finalize_section(section: dict) -> dict:
     )
     real = section["real_escapes"]
     tests_run = section.get("suite", {}).get("tests_run", 0)
-    killer = section["counts"]["killed"]
-    if section.get("suite_green") is False and tests_run == 0:
-        # Nothing ran, so there is nothing to congratulate. Saying "caught all 12" here was the
-        # exact false green this tool exists to catch, produced by the tool itself.
-        section["headline"] = "the suite did not run, so nothing was checked"
+    if not section["suite_green"]:
+        section["headline"] = (
+            "the baseline suite failed" if tests_run else "the suite did not run any countable tests"
+        )
         section["subline"] = (
-            "Faultline could not execute this repo's tests (0 tests, non-zero exit). "
-            "Every mutation below is unverified, not caught."
+            f"Baseline: {tests_run} tests, exit {suite.get('exit_code')}. "
+            "Mutation testing requires a passing, nonempty suite."
         )
     elif real:
-        section["headline"] = f"{real} of {denominator} injected regressions slipped past the suite"
+        section["headline"] = f"{real} of {denominator} tested mutations produced proven escapes"
         section["subline"] = (
             f"The suite runs {tests_run} tests and stays green. "
             f"{section['claim_counts']['drift']} README claim(s) disagree with the code."
         )
-    elif denominator and killer == denominator:
-        section["headline"] = f"the suite caught all {denominator} injected regressions"
+    elif killed and killed == section["counts"]["mutants"]:
+        section["headline"] = f"the suite caught all {killed} injected mutations"
         section["subline"] = "No silent escape was found by the sabotage pass."
+    elif section["counts"]["mutants"]:
+        section["headline"] = f"{killed} caught; no proven escape"
+        section["subline"] = (
+            f"{section['needs_review']} need review; {section['equivalent_escapes']} "
+            f"equivalent on probes; {section['counts'].get('invalid', 0)} invalid."
+        )
     else:
-        section["headline"] = "no mutant could be generated for this repo"
-        section["subline"] = "Faultline needs importable Python functions with test coverage."
+        section["headline"] = "no mutant could be generated in this scope"
+        section["subline"] = "No mutation evidence is available to grade the suite."
     return section
 
 
@@ -282,17 +287,24 @@ def build_report(sections: list[dict], *, metrics: dict | None = None) -> dict:
     equivalent = sum(int(section.get("equivalent_escapes", 0)) for section in sections)
     claims = [claim for section in sections for claim in section.get("claims", [])]
     denominator = killed + survived
+    valid_count = sum(section["suite_green"] for section in sections)
     aggregate = {
         "id": "__aggregate__",
         "counts": {"killed": killed, "survived": survived, "invalid": invalid, "mutants": len(failures)},
         "real_escapes": real,
         "failures": failures,
         "claims": claims,
-        "suite": {"green": all(section.get("suite", {}).get("green", True) for section in sections)},
+        "suite": {
+            "exit_code": 0 if valid_count == len(sections) else 1,
+            "tests_run": sum(section["suite"]["tests_run"] for section in sections),
+        },
     }
     aggregate_score = trust_score(aggregate)
     # The headline card shows the weakest repo: one false-green PR is enough to distrust the batch.
-    worst = min((section.get("trust_score", 100) for section in sections), default=100)
+    worst = min(
+        sections, key=lambda s: (s["trust_score"], s["suite_green"], s["grade"] != "F"),
+        default={"trust_score": 0, "grade": "N/A", "verdict": STATE_INSUFFICIENT},
+    )
     repair_rates = [section.get("repair", {}).get("projected_kill_rate") for section in sections]
     projected = (
         round(sum(rate for rate in repair_rates if rate is not None) / len(repair_rates), 4)
@@ -304,13 +316,18 @@ def build_report(sections: list[dict], *, metrics: dict | None = None) -> dict:
     )
 
     summary = {
-        "trust_score": worst,
-        "grade": grade_for(worst),
-        "verdict": verdict_for(worst),
+        "trust_score": worst["trust_score"],
+        "grade": worst["grade"],
+        "verdict": worst["verdict"],
         "batch_score": aggregate_score["trust_score"],
-        "headline": f"{real} of {denominator} injected regressions slipped past their own test suites",
+        "headline": (
+            worst["headline"] if len(sections) == 1 else
+            f"{real} of {denominator} tested mutations produced proven escapes" if denominator else
+            "no mutations could be assessed"
+        ),
         "subline": (
-            f"{len(sections)} AI-written pull requests reviewed. "
+            f"{valid_count} of {len(sections)} "
+            "repositories had passing, nonempty baselines. "
             f"{sum(1 for claim in claims if claim.get('status') == 'drift')} README claims disagree with the code."
         ),
         "mutants_total": len(failures),
@@ -318,7 +335,7 @@ def build_report(sections: list[dict], *, metrics: dict | None = None) -> dict:
         "survived": survived,
         "invalid": invalid,
         "kill_rate": round(killed / denominator, 4) if denominator else 0.0,
-        "escape_count": survived,
+        "escape_count": real,
         "real_escapes": real,
         "equivalent_escapes": equivalent,
         "mock_shadowed": sum(int(section.get("mock_shadowed", 0)) for section in sections),

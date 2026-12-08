@@ -43,7 +43,7 @@ _OUTPUT_LIMIT = 20_000
 
 _RAN_RE = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
 _FAILED_RE = re.compile(r"^FAILED \((.*)\)", re.MULTILINE)
-_PYTEST_COUNT_RE = re.compile(r"^=+ (?:(\d+) failed, )?(?:(\d+) passed)?.* in ", re.MULTILINE)
+_PYTEST_SUMMARY_RE = re.compile(r"^=*[ \t]*(\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed|deselected|warnings?)\b[^\n]*?) in [\d.]+s[ =]*$", re.MULTILINE)
 
 
 @dataclass
@@ -153,11 +153,11 @@ def parse_test_ids(output: str, runner: str) -> list[str]:
 def _parse_counts(output: str, runner: str, exit_code: int) -> tuple[int, int]:
     """Return (tests_run, failed)."""
     if runner == "pytest":
-        match = _PYTEST_COUNT_RE.search(output)
-        if match:
-            failed = int(match.group(1) or 0)
-            passed = int(match.group(2) or 0)
-            return failed + passed, failed
+        summaries = _PYTEST_SUMMARY_RE.findall(output)
+        if summaries:
+            counts = {kind: int(n) for n, kind in re.findall(r"(\d+) (passed|failed|errors?|xfailed|xpassed)\b", summaries[-1])}
+            failed = sum(counts.get(k, 0) for k in ("failed", "error", "errors"))
+            return sum(counts.values()), failed
         return 0, (1 if exit_code else 0)
     ran = _RAN_RE.search(output)
     tests_run = int(ran.group(1)) if ran else 0
@@ -297,6 +297,7 @@ def run_mutants(
     command: list[str],
     *,
     work_root: Path | None = None,
+    baseline: SuiteResult | None = None,
     jobs: int = 8,
     timeout: float = 60,
 ) -> list[MutantResult]:
@@ -307,8 +308,9 @@ def run_mutants(
     owned = work_root is None
     root = Path(work_root) if work_root is not None else scratch_dir("faultline-run-")
     try:
-        baseline_dir = prepare_sandbox(repo_root, root, "baseline")
-        baseline = run_suite(baseline_dir, command, timeout=timeout)
+        if baseline is None:
+            baseline_dir = prepare_sandbox(repo_root, root, "baseline")
+            baseline = run_suite(baseline_dir, command, timeout=timeout)
 
         def one(index_mutant: tuple[int, Mutant]) -> MutantResult:
             index, mutant = index_mutant
