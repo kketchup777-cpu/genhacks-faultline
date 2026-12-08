@@ -1,26 +1,18 @@
 #!/usr/bin/env python3
-"""Precision audit: take every escape Faultline reported and try to disprove it.
+"""Precision audit of survivors Faultline claims change behaviour.
 
-Faultline claims *"this mutation survives the suite AND changes behaviour"*. That claim is
-worthless if nobody checks it, so this script checks every single reported survivor, not a
-sample:
+For each proven survivor:
 
 1. read the reported diff and apply it **literally** (plain text replacement — the mutator is
    not involved in any way),
 2. run the fixture's own suite on the edited copy: it must still pass, otherwise the finding is
    wrong and the suite actually caught it,
 3. call the function on a probe grid generated here, independently of the tool, and require at
-   least one different result, otherwise the "bug" is a cosmetic rewrite.
+   least one changed result for an input accepted by the original.
 
-Anything that fails a step is counted as a false positive with the reason attached. The output
-is `precision = confirmed / reported`, plus a list of every unconfirmed finding.
-
-Finding `proof` values are handled honestly:
-
-* `real`      — audited normally (this is what the tool asserts),
-* `unproven`  — reported but not proven; counted as reported, and only confirmed if the audit
-                happens to find a divergence,
-* `equivalent`— the tool already refuted it; excluded from both sides.
+Precision is confirmed / auditable. A finding without a callable probe (such as a
+module-level constant edit) is listed separately, outside both counts. Needs-review
+survivors are not claims and are not audited; equivalent rewrites are skipped.
 """
 
 from __future__ import annotations
@@ -355,20 +347,19 @@ def audit_finding(fixture: Path, finding: dict, command: list[str]) -> tuple[boo
         if not combos:
             # Cannot drive it from outside. The suite still stayed green, which the earlier step
             # proved, so the honest verdict is "survived, unconfirmed" rather than a false positive.
-            return None, "the function cannot be called directly (method/factory); suite stayed green, behaviour unconfirmed"
+            return None, "no callable audit probe; suite stayed green, behaviour unconfirmed"
         module = _module_of(relpath)
         before = _run_probe(pristine, module, function, combos)
         after = _run_probe(mutated, module, function, combos)
         if not before or not after:
             return False, "the audit could not execute the function on either side"
-        for left, right in zip(before, after):
-            if left.get("value") != right.get("value"):
-                index = before.index(left)
+        for index, (left, right) in enumerate(zip(before, after)):
+            if left.get("ok") and left != right:
                 return True, (
                     f"behaviour differs for args={combos[index]}: "
                     f"{left.get('value')} -> {right.get('value')}"
                 )
-        return False, f"identical output on all {len(before)} audit probes — equivalent rewrite"
+        return False, f"no change demonstrated on valid inputs in {len(before)} audit probes"
     except subprocess.TimeoutExpired:
         return False, "the audit timed out"
     finally:
@@ -382,7 +373,7 @@ def main(argv: list[str]) -> int:
         out_path = Path(argv[argv.index("--write") + 1])
     report = json.loads(report_path.read_text(encoding="utf-8"))
 
-    confirmed = reported = 0
+    confirmed = auditable = 0
     rows: list[dict] = []
     unconfirmable: list[dict] = []
     for section in report.get("repos", []):
@@ -397,7 +388,7 @@ def main(argv: list[str]) -> int:
                 continue
             if finding.get("proof") == "equivalent":
                 continue
-            if finding.get("proof") not in {"real"}:
+            if finding.get("proof") != "real":
                 # The tool explicitly declined to claim this one; auditing it would grade a
                 # claim that was never made. Listed separately as "cannot confirm".
                 rows.append(
@@ -415,10 +406,11 @@ def main(argv: list[str]) -> int:
                 continue
             ok, reason = audit_finding(fixture, finding, command)
             if ok is None:
-                unconfirmable.append({"repo": section["id"], "function": finding.get("function"),
+                unconfirmable.append({"repo": section["id"], "mutant_id": finding.get("mutant_id"),
+                                      "function": finding.get("function"),
                                       "operator": finding.get("operator"), "reason": reason})
                 continue
-            reported += 1
+            auditable += 1
             confirmed += 1 if ok else 0
             rows.append(
                 {
@@ -433,8 +425,8 @@ def main(argv: list[str]) -> int:
                 }
             )
 
-    precision = round(confirmed / reported, 4) if reported else None
-    print("independent precision audit of every reported escape")
+    precision = round(confirmed / auditable, 4) if auditable else None
+    print("independent precision audit of proven escapes")
     print("=" * 70)
     for row in rows:
         if row["confirmed"] or not row.get("counted", True):
@@ -453,14 +445,15 @@ def main(argv: list[str]) -> int:
         for row in unconfirmable:
             print(f"                  {row['repo']:24s} {row['function']:18s} {row['operator']:20s} {row['reason'][:60]}")
     print("")
-    print(f"claimed escapes  : {reported}")
+    print(f"auditable        : {auditable}")
+    print(f"not callable     : {len(unconfirmable)}")
     print(f"confirmed bugs   : {confirmed}")
     print(f"precision        : {precision if precision is not None else 'n/a'}")
     if out_path:
         out_path.write_text(
             json.dumps(
                 {
-                    "reported": reported,
+                    "auditable": auditable,
                     "confirmed": confirmed,
                     "precision": precision,
                     "findings": rows,
@@ -471,7 +464,7 @@ def main(argv: list[str]) -> int:
             + "\n",
             encoding="utf-8",
         )
-    return 0 if reported and confirmed == reported else (0 if confirmed else 1)
+    return 0 if confirmed else 1
 
 
 if __name__ == "__main__":

@@ -119,14 +119,10 @@ class Checker:
             return False
         if abs(value - expected) < 1e-9:
             return True
-        # 1.000 / 1.0 / 1 are the same claim at different precisions
-        for places in (0, 1, 2, 3):
-            if abs(round(expected, places) - value) < 1e-9:
-                return True
-        # a runtime may be quoted to the nearest second
-        if abs(round(expected) - value) < 1e-9:
-            return True
-        return False
+        # Round only to the precision actually printed: 0.9444 can be quoted as
+        # 0.944, but a claim of 1.000 must not pass by rounding to an integer.
+        places = len(quoted.partition(".")[2])
+        return abs(round(expected, places) - value) < 1e-9
 
     def prose(self, doc: str) -> str:
         """The doc with fenced code blocks blanked out.
@@ -167,6 +163,17 @@ class Checker:
                     f"line {line}: says {quoted!r} for {what}, but the tool reports {expected} "
                     f"— « {match.group(0).strip()[:90]} »",
                 )
+
+    def expect_counts(self, doc: str, pattern: str, expected: tuple[int, ...], what: str) -> None:
+        """Require the claim and check each count (e.g. both sides of a fraction)."""
+        matches = list(re.finditer(pattern, self.text(doc), re.IGNORECASE))
+        if not matches:
+            self.fail(doc, f"missing counts for {what}")
+        for match in matches:
+            self.checked += 1
+            actual = tuple(int(n) for n in match.groups())
+            if actual != expected:
+                self.fail(doc, f"{what}: says {actual}, expected {expected} — « {match.group()} »")
 
     def expect_absent(self, doc: str, pattern: str, what: str) -> None:
         text = self.text(doc)
@@ -251,7 +258,14 @@ def check(values: dict, suite_tests: int | None) -> Checker:
         checker.expect_phrase(doc, r"\b(\d{1,3})\s+(?:mutants\s+)?injected\b", v["mutants"], "the mutant count", in_prose=True)
         checker.expect_phrase(doc, r"(\d{1,3})\s+mutants\s+injected\b", v["mutants"], "the mutant count", in_prose=True)
         checker.expect_phrase(doc, r"(\d{1,3})\s+proven (?:behavioural )?regressions", v["real_escapes"], "the proven-escape count", in_prose=True)
-        checker.expect_phrase(doc, r"(\d{1,3})\s+(?:proven )?escapes\b", v["real_escapes"], "the proven-escape count", in_prose=True)
+        # The Devpost image caption quotes one fixture, not the whole corpus.
+        for line in checker.prose(doc).splitlines():
+            for match in re.finditer(r"\b(\d+)\s+(?:proven )?escapes\b", line, re.IGNORECASE):
+                expected = (v["sections"]["billing-fees"]["real_escapes"]
+                            if "img/billing-report.png" in line else v["real_escapes"])
+                checker.checked += 1
+                if int(match[1]) != expected:
+                    checker.fail(doc, f"expected {expected} proven escapes in « {line.strip()} »")
         checker.expect_phrase(doc, r"(\d{1,3})\s+equivalent (?:rewrites|mutants)", v["equivalent"], "the equivalent-rewrite count", in_prose=True)
 
     # -- accuracy numbers ------------------------------------------------------------
@@ -262,6 +276,7 @@ def check(values: dict, suite_tests: int | None) -> Checker:
     checker.expect_phrase("README.md", r"repo verdict accuracy\s*\|\s*\*\*([\d.]+)\*\*", v["verdict_accuracy"], "verdict accuracy", in_prose=True)
     checker.expect_phrase("BENCHMARK.md", r"escape precision \|\s*\*\*([\d.]+)\*\*", v["escape_precision"], "escape precision", in_prose=True)
     checker.expect_phrase("BENCHMARK.md", r"escape recall \|\s*\*\*([\d.]+)\*\*", v["escape_recall"], "escape recall", in_prose=True)
+    checker.expect_phrase("docs/DEVPOST.md", r"audited escape precision \|\s*([\d.]+)", v["escape_precision"], "audited escape precision", in_prose=True)
     checker.expect_phrase("docs/DEVPOST.md", r"escape recall vs hand-labelled bugs \|\s*([\d.]+)", v["escape_recall"], "escape recall", in_prose=True)
     checker.expect_phrase("docs/DEVPOST.md", r"README drift precision / recall \|\s*([\d.]+)", v["claim_precision"], "claim precision", in_prose=True)
     checker.expect_phrase("docs/DEVPOST.md", r"README drift precision / recall \|\s*[\d.]+ / ([\d.]+)", v["claim_recall"], "claim recall", in_prose=True)
@@ -410,26 +425,37 @@ def check(values: dict, suite_tests: int | None) -> Checker:
     # The blind review's sharpest finding: docs printed "all 63 claimed escapes confirmed" and a
     # table row "63 reported / 32 confirmed / 1.000", which is 0.508 if you divide it. Precision
     # is measured over the *auditable* set (32), not over every survivor (63) and not over the
-    # 41 proven. These patterns pin the auditable denominator and ban the old phrasing.
-    for doc in ("README.md", "BENCHMARK.md"):
-        checker.expect_phrase(
-            doc,
-            r"(\d{1,3}) of (?:\d{1,3}) auditable escapes",
-            v["audited"],
-            "the auditable-escape count",
-            in_prose=True,
+    # 41 proven. Bind each fraction to its own population, even when two wrong counts agree.
+    for doc in ("README.md", "BENCHMARK.md", "docs/DEVPOST.md"):
+        checker.expect_counts(
+            doc, r"\b(\d+)\s*(?:of|/)\s*(\d+)\s+(?:auditable (?:escapes|findings)|re-applied and confirmed)",
+            (v["audited_confirmed"], v["audited"]), "confirmed / auditable findings",
         )
+        checker.expect_counts(
+            doc, r"\b(\d+)(?:\s+proven changes)?\s+(?:of|among)\s+(\d+)\s+survivors\b",
+            (v["real_escapes"], v["survived"]), "proven / all survivors",
+        )
+        if v["survived"]:
+            checker.expect_phrase(doc, r"\(([\d.]+)\s+(?:precision|proven share)\)",
+                                  v["real_escapes"] / v["survived"], "naive baseline proven share")
+    checker.expect_counts(
+        "BENCHMARK.md", r"precision audit\s*\(\s*(\d+) findings scored;\s*(\d+) not callable\)",
+        (v["audited"], v["unconfirmable"]), "precision audit workload",
+    )
+    checker.expect_counts(
+        "BENCHMARK.md", r"re-applied by the audit\s*→\s*(\d+) confirmed,\s*(\d+) refuted",
+        (v["audited_confirmed"], v["audited"] - v["audited_confirmed"]), "audit results",
+    )
+    for doc, pattern in (
+        ("README.md", r"(?:the other\s+)?(\d+) (?:are module constants|(?:further )?proven findings are module-level)"),
+        ("BENCHMARK.md", r"(\d+) of the proven ones are module constants"),
+        ("docs/DEVPOST.md", r"(\d+) (?:further )?proven findings are module-level"),
+    ):
+        checker.expect_phrase(doc, pattern, v["unconfirmable"], "findings outside the callable audit")
     checker.expect_absent("README.md", r"all \d{1,3} claimed escapes confirmed", "the 'all N claimed escapes' overstatement")
     checker.expect_absent("BENCHMARK.md", r"all \d{1,3} claimed escapes confirmed", "the 'all N claimed escapes' overstatement")
     checker.expect_absent("docs/DEVPOST.md", r"\d{1,3} of \d{1,3} tool-proven escapes", "the 'N of M tool-proven escapes' overstatement")
-    for match in re.finditer(r"\|\s*(\d{1,3})\s*\|\s*(\d{1,3})\s*\|\s*\*\*1\.000\*\*\s*\|", checker.text("BENCHMARK.md")):
-        checker.checked += 1
-        if match.group(1) != match.group(2):
-            checker.fail(
-                "BENCHMARK.md",
-                f"precision table row shows {match.group(1)} confirmed of {match.group(2)} reported next "
-                "to 1.000 — precision is measured over the auditable set, so those must be equal",
-            )
+    checker.expect_absent("BENCHMARK.md", r"\d+-item list of proofs", "reported survivors mislabelled as proofs")
 
     # The precision-denominator paragraph in BENCHMARK.md states all three numbers at once.
     checker.expect_phrase(

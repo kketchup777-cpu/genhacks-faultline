@@ -29,12 +29,12 @@ Seven fixture pull requests, four false-green and three hardened, in the pattern
 | `queue-retry-hardened` | hardened | queue | 15 | 60 | 60 | 0 | 100 |
 
 **Totals:** 358 mutants injected, 279 killed, 79 survived, 41 proven behavioural regressions,
-16 equivalent rewrites ruled out, 10 of 73 README claims drifted. The 22 survivors that are
-neither proven nor harmless are reported as *needs review* and are not counted against any
-fixture's score.
+16 rewrites equivalent on the probes, 10 of 73 README claims drifted. The remaining 22 survivors
+are reported as *needs review* and are not counted against any fixture's score.
 
 Every weak suite is green before the run. That is the point: `13/13`, `13/13`, `12/12` and
-`12/12` passed on the four weak fixtures, and still **41 proven regressions** walk through them.
+`12/12` passed on the four weak fixtures. They missed 39 of the 41 proven regressions;
+the hardened billing suite missed the other two.
 
 ## The two audits (this is why the numbers can be trusted)
 
@@ -48,10 +48,10 @@ For **every** escape Faultline claims, the auditor:
 1. reads the diff and applies it **literally** with plain text replacement (the mutator is not
    involved),
 2. runs the fixture's own suite on that copy — it must still pass, or the finding is false,
-3. calls the function on its own probe grid — at least one result must differ, or the "bug" is a
-   cosmetic rewrite.
+3. if the audit can call the function, looks for a changed result on an input accepted by the
+   original. Without a witness the finding is not confirmed.
 
-It re-applies every claimed escape it can call, and refuses to guess about the rest:
+Here is the breakdown:
 
 ```
 proven escapes         : 41   survivors the probe grid showed change behaviour
@@ -90,7 +90,7 @@ Any label that fails is dropped, not excused — the audit removed two during de
 | metric | value | meaning |
 |---|---:|---|
 | escape precision | **1.000** | 32 of 32 auditable escapes confirmed, 0 refuted (9 of the proven ones are module constants with no callable entry point) |
-| escape recall | **0.944** | 17 of 18 labelled signature bugs found |
+| escape recall | **0.944** | 17 of 18 labelled signature bugs matched a proven survivor; needs-review and audit-refuted entries earn no credit |
 | claim-drift precision | **1.000** | 10 of 10 flagged README claims really drift |
 | claim-drift recall | **1.000** | 10 of 10 labelled drifts flagged |
 | verdict accuracy | **1.000** | all 7 repos land on the right FALSE GREEN / HARDENED verdict |
@@ -103,17 +103,13 @@ against every possible mutation.
 
 ## Honest comparison
 
-| approach | reported escapes | confirmed real | precision |
-|---|---:|---:|---:|
-| "any surviving mutant is a bug" (naive mutmut-style report) | 79 | 41 | 0.519 |
-| Faultline (probe each survivor first) | 32 | 32 | **1.000** |
+Reporting every survivor would flag all 79. Of those, **41 of 79 survivors** are proven to
+change behaviour (0.519 proven share). This is a lower bound: the 22 needs-review cases
+are unresolved, not demonstrated false positives.
 
-The denominators differ on purpose. The naive row's 79 is *every* survivor, so 41 of 79 is its
-precision. Faultline's 32 is only what it claims and the audit can re-apply; the 22 it declines
-to claim are reported separately as needs review and never counted as either hit or miss.
-
-Faultline reports *fewer* findings than a naive mutator and gets all of them right. That is the
-product thesis: a 79-item list of maybes is worse than a 63-item list of proofs.
+Faultline separates those 22 from the 41 proven findings. The independent precision audit
+confirmed 32 of 32 auditable escapes; the other 9 proven findings are module-level edits
+with no function to call. The 63 reported survivors are therefore not 63 proofs.
 
 ## Runtime
 
@@ -122,8 +118,8 @@ product thesis: a 79-item list of maybes is worse than a 63-item list of proofs.
 | corpus self-check (7 suites) | 0.6 |
 | Faultline analysis, 358 mutants at 6 jobs | 13.7 |
 | ground-truth audit (18 labels) | 3.4 |
-| precision audit (54 findings) | 8.1 |
-| Faultline's own suite (104 tests) | 22.4 |
+| precision audit (32 findings scored; 9 not callable) | 8.1 |
+| Faultline's own suite (117 tests) | 12.1 |
 
 The whole gate is roughly 50 s on an M-series laptop (~25 s with `--fast`, which skips the tool's
 own test suite), and the analysis alone is ~15 s. Wide variation comes from the machine and from

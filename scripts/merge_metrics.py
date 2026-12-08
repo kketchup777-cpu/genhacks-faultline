@@ -30,7 +30,7 @@ PUBLIC_METRICS = (
 )
 
 METRIC_DEFINITIONS = {
-    "escape_precision": "Of the escapes Faultline claimed, the share an independent audit re-applied and confirmed.",
+    "escape_precision": "Confirmed findings divided by proven findings the independent audit could check. Uncallable edits and needs-review survivors are excluded.",
     "escape_recall": "Of the signature bugs written by hand into the fixtures, the share Faultline found.",
     "claim_drift_precision": "Of the README claims Faultline flagged as drifting, the share that really disagree with the code.",
     "claim_drift_recall": "Of the README claims known to drift, the share Faultline flagged.",

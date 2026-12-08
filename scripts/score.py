@@ -9,8 +9,8 @@ Matching rule:
 
     same fixture, same file, and (gt function == "*" or matches), and (gt operator == "*" or matches)
 
-The `equivalent` escapes that Faultline rules out are excluded from precision, because an
-equivalent mutant is not a bug — calling it one would inflate recall dishonestly.
+Only proven survivors can match labels for recall. Precision has a separate denominator:
+proven findings the independent audit could check.
 """
 
 from __future__ import annotations
@@ -69,23 +69,21 @@ def _ratio(hits: int, total: int) -> float | None:
     return round(hits / total, 4) if total else None
 
 
-def _confirmations(precision_path: Path) -> dict[str, bool]:
-    """Map mutant_id -> audited verdict from scripts/verify_findings.py, when available.
-
-    Recall is measured against findings an independent auditor confirmed, so the benchmark
-    cannot credit itself for a lucky match.
-    """
+def _confirmations(precision_path: Path) -> tuple[dict[str, bool], int | None]:
+    """Return the audit's checked verdicts and its explicit count of uncallable findings."""
     if not precision_path.exists():
-        return {}
+        return {}, None
     payload = json.loads(precision_path.read_text(encoding="utf-8"))
     return {
         str(row.get("mutant_id")): bool(row.get("confirmed"))
         for row in payload.get("findings", [])
         if row.get("counted", True)
-    }
+    }, len(payload["unconfirmable"])
 
 
-def score(report: dict, truth: dict[str, GroundTruth], *, audited: dict[str, bool] | None = None) -> dict:
+def score(report: dict, truth: dict[str, GroundTruth], *, audited: dict[str, bool] | None = None,
+          unconfirmable: int | None = None) -> dict:
+    reported = 0
     predicted: list[tuple[str, dict]] = []
     predicted_drift: list[tuple[str, dict]] = []
     sections: dict[str, dict] = {}
@@ -93,22 +91,20 @@ def score(report: dict, truth: dict[str, GroundTruth], *, audited: dict[str, boo
     for section in report.get("repos", []):
         sections[section.get("id", "")] = section
         for entry in section.get("failures", []):
-            # Only findings the tool claims as proven, and which an independent audit confirmed,
-            # enter the recall numerator. A match that the auditor refuted must not earn credit.
-            if entry.get("status") != "survived":
+            if entry.get("status") != "survived" or entry.get("proof") == "equivalent":
                 continue
-            if entry.get("proof") == "equivalent":
+            reported += 1  # Includes needs-review entries, but those cannot earn recall credit.
+            if entry.get("proof") != "real":
                 continue
-            if audited is not None and entry.get("proof") == "real":
-                if audited.get(str(entry.get("mutant_id"))) is False:
-                    continue
+            if audited is not None and audited.get(str(entry.get("mutant_id"))) is False:
+                continue
             predicted.append((section["id"], entry))
         for claim in section.get("claims", []):
             if claim.get("status") == "drift":
                 predicted_drift.append((section["id"], claim))
 
     tp = 0
-    used: set[tuple[int, int]] = set()
+    used: set[int] = set()
     for gt_id, gt in truth.items():
         candidates = [(index, entry) for index, (repo_id, entry) in enumerate(predicted) if repo_id == gt_id]
         for gt_escape in gt.escapes:
@@ -127,13 +123,9 @@ def score(report: dict, truth: dict[str, GroundTruth], *, audited: dict[str, boo
     # the denominator is smaller than the number of proven escapes. That gap has to be printed
     # rather than left to the reader: quoting "32 confirmed / 63 reported = 1.000" is arithmetic
     # nobody can reproduce, and it read as an overstatement in the blind review.
-    audited_rows = [row for row in (audited or {}).values()]
-    escape_precision = _ratio(sum(1 for value in audited_rows if value), len(audited_rows))
-    auditable = len(audited_rows)
-    confirmed = sum(1 for value in audited_rows if value)
-    # Proven escapes the audit could not call (module-level constant edits have no callable
-    # entry point), so the reader can see why the denominator is smaller than `real_escapes`.
-    unconfirmable = max(0, report.get("summary", {}).get("real_escapes", 0) - auditable)
+    auditable = len(audited or {})
+    confirmed = sum((audited or {}).values())
+    escape_precision = _ratio(confirmed, auditable)
     gt_escape_total = sum(len(gt.escapes) for gt in truth.values())
     recall = _ratio(tp, gt_escape_total)
 
@@ -204,7 +196,7 @@ def score(report: dict, truth: dict[str, GroundTruth], *, audited: dict[str, boo
         "real_escapes": summary.get("real_escapes", 0),
         "equivalent": summary.get("equivalent_escapes", 0),
         "predicted_escapes": len(predicted),
-        "reported_escapes": len(predicted),
+        "reported_escapes": reported,
         "gt_escapes": gt_escape_total,
         "true_positives": tp,
         "escape_precision": escape_precision,
@@ -218,7 +210,7 @@ def score(report: dict, truth: dict[str, GroundTruth], *, audited: dict[str, boo
         "verdict_recall": _ratio(verdict_false_green_called, verdict_false_green_expected),
         "verdict_per_repo": per_repo,
         "separation": separation,
-        "audited_findings": len(audited or {}),
+        "audited_findings": auditable,
         "audited_confirmed": confirmed,
         "audited_unconfirmable": unconfirmable,
         "audited_precision": escape_precision,
@@ -231,8 +223,8 @@ def score(report: dict, truth: dict[str, GroundTruth], *, audited: dict[str, boo
 def naive_baseline(report: dict) -> dict:
     """The comparison point: "any surviving mutant is a bug, no probing, no claim checks".
 
-    This is what a plain mutmut/saboteur run reports. It is deliberately worse on precision
-    because equivalent mutants (behaviourally identical rewrites) get reported as escapes.
+    Count known behaviour changes among all survivors. Because some survivors are
+    unresolved, the proven share is a lower bound, not an audited precision estimate.
     """
     proven = 0
     naive = 0
@@ -279,7 +271,7 @@ def render(result: dict, truth: dict[str, GroundTruth], baseline: dict) -> str:
         f"  precision : {_fmt(result['escape_precision'])}   "
         f"({result.get('audited_confirmed', 0)} confirmed / "
         f"{result.get('audited_findings', 0)} auditable, "
-        f"{result.get('audited_unconfirmable', 0)} not callable by the audit)"
+        f"{_fmt(result['audited_unconfirmable'])} not callable by the audit)"
     )
     lines.append(
         f"  proven    : {result['real_escapes']} survivors change behaviour; "
@@ -290,14 +282,14 @@ def render(result: dict, truth: dict[str, GroundTruth], baseline: dict) -> str:
         f"  recall    : {_fmt(result['escape_recall'])}   "
         f"({result['true_positives']} found / {result['gt_escapes']} labelled escapes)"
     )
-    naive_precision = (
+    proven_share = (
         round(baseline["real_bugs"] / baseline["reported_escapes"], 4)
         if baseline["reported_escapes"]
         else None
     )
     lines.append(
-        f"  naive baseline (report every survivor): {_fmt(naive_precision)} precision — "
-        f"{baseline['reported_escapes']} reported, {baseline['real_bugs']} real"
+        f"  naive baseline (report every survivor): {baseline['real_bugs']} of "
+        f"{baseline['reported_escapes']} survivors proven ({_fmt(proven_share)} proven share)"
     )
     lines.append("")
     lines.append("README claim-drift detection")
@@ -354,13 +346,8 @@ def main(argv: list[str] | None = None) -> int:
         if not truth:
             print(f"score: no ground truth matched {sorted(wanted)}", file=sys.stderr)
             return 2
-    audited = _confirmations(Path(args.precision))
-    result = score(report, truth, audited=audited if audited else None)
-    result["audited_findings"] = len(audited)
-    result["audited_confirmed"] = sum(1 for value in audited.values() if value) if audited else 0
-    result["audited_unconfirmable"] = max(
-        0, result["real_escapes"] - result["audited_findings"]
-    )
+    audited, unconfirmable = _confirmations(Path(args.precision))
+    result = score(report, truth, audited=audited, unconfirmable=unconfirmable)
     baseline = naive_baseline(report)
 
     if args.write:
