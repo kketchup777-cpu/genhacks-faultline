@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import json
+import math
 import re
 import subprocess
 from dataclasses import asdict, dataclass
@@ -68,7 +69,7 @@ class _Constant:
         return f"{self.relpath}:{self.lineno}"
 
     def render(self) -> str:
-        if isinstance(self.value, float) and self.value == int(self.value):
+        if _numeric(self.value) is not None and self.value == int(self.value):
             return f"{self.name} = {int(self.value)}"
         return f"{self.name} = {self.value}"
 
@@ -90,7 +91,8 @@ class _Comparison:
         return f"{self.relpath}:{self.lineno}"
 
     def render(self) -> str:
-        number = int(self.literal) if float(self.literal) == int(self.literal) else self.literal
+        finite = _numeric(self.literal)
+        number = int(finite) if finite is not None and finite == int(finite) else self.literal
         return f"{self.function}(): `{self.other} {self.operator} {number}`"
 
 
@@ -664,10 +666,35 @@ def _is_attempt_name(name: str) -> bool:
     return bool(re.search(r"(ATTEMPT|RETR|TRIES|TRIAL)", name.upper()))
 
 
+def _numeric(value: object) -> float | None:
+    """``value`` as a float, or None when it is not a number we can compare.
+
+    Constants are collected from *somebody else's* source, so ``MAX_TOKENS = "escaped"`` or
+    ``LIMIT = None`` is normal input, not an error. bool is rejected explicitly: it passes
+    isinstance(int) and would quietly compare as 0/1 against a documented limit.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    # `1e309` is a valid float literal and parses to infinity; `int(inf)` raises OverflowError,
+    # and a NaN compares false against everything, so neither can be a documented limit.
+    if not math.isfinite(number):
+        return None
+    return number
+
+
+def _numeric_constants(constants: list[_Constant]) -> list[_Constant]:
+    """The subset whose value can be compared numerically. Everything else is a name only."""
+    return [constant for constant in constants if _numeric(constant.value) is not None]
+
+
 def _fmt_number(value: float) -> str:
-    if float(value) == int(value):
-        return str(int(value))
-    return f"{value:g}"
+    number = _numeric(value)
+    if number is None:
+        return str(value)
+    if number == int(number):
+        return str(int(number))
+    return f"{number:g}"
 
 
 def _clean_number(raw: str) -> float:
@@ -675,8 +702,17 @@ def _clean_number(raw: str) -> float:
 
 
 def _judge_cap(sentence: str, claimed: float, scan: _Scan) -> tuple[str, str, str]:
-    caps = [constant for constant in scan.constants if _is_cap_name(constant.name)]
+    named = [constant for constant in scan.constants if _is_cap_name(constant.name)]
+    caps = _numeric_constants(named)
     if not caps:
+        if named:
+            # A cap-shaped name holding a string is not something to compare against, and it is
+            # not "missing" either. Say which one it was so the reader is not left guessing.
+            return (
+                "unverifiable",
+                f"{named[0].name} is not a number",
+                f"{named[0].where()} — {named[0].render()} cannot be compared with the claimed limit",
+            )
         return (
             "unverifiable",
             "no cap-like constant",
@@ -686,7 +722,7 @@ def _judge_cap(sentence: str, claimed: float, scan: _Scan) -> tuple[str, str, st
         caps,
         key=lambda constant: (
             -_affinity(constant.name, sentence, ignore=_LIMIT_WORDS),
-            abs(float(constant.value) - claimed),
+            abs(_numeric(constant.value) - claimed),
         ),
     )
     best = ranked[0]
@@ -696,7 +732,7 @@ def _judge_cap(sentence: str, claimed: float, scan: _Scan) -> tuple[str, str, st
             f"{len(caps)} candidate constants",
             "several cap constants exist and none of them shares a word with the sentence",
         )
-    value = float(best.value)
+    value = _numeric(best.value)
     if abs(value - claimed) <= max(0.005, claimed * 0.0005):
         return ("verified", best.render(), f"{best.where()} — {best.render()}")
     return (
@@ -708,7 +744,7 @@ def _judge_cap(sentence: str, claimed: float, scan: _Scan) -> tuple[str, str, st
 
 def _judge_percent(sentence: str, claimed: float, scan: _Scan) -> tuple[str, str, str]:
     rates = [constant for constant in scan.constants if _is_rate_name(constant.name)]
-    numeric = [constant for constant in rates if isinstance(constant.value, float)]
+    numeric = _numeric_constants(rates)
     if not numeric:
         return (
             "unverifiable",
@@ -717,7 +753,8 @@ def _judge_percent(sentence: str, claimed: float, scan: _Scan) -> tuple[str, str
         )
     # A rate of 0.87 means 87%; a rate of 87 also means 87%.
     def percent_of(constant: _Constant) -> float:
-        value = float(constant.value)
+        value = _numeric(constant.value)
+        assert value is not None  # _numeric_constants above already guarantees this
         return value * 100.0 if value <= 1.0 else value
 
     ranked = sorted(
@@ -821,8 +858,15 @@ def _judge_flag(sentence: str, flag: str, scan: _Scan) -> tuple[str, str, str]:
 
 
 def _judge_retry(sentence: str, claimed: float, scan: _Scan) -> tuple[str, str, str]:
-    candidates = [constant for constant in scan.constants if _is_attempt_name(constant.name)]
+    named = [constant for constant in scan.constants if _is_attempt_name(constant.name)]
+    candidates = _numeric_constants(named)
     defaults = [site for site in scan.comparisons if site.operator == "=" and _is_attempt_name(site.other)]
+    if not candidates and not defaults and named:
+        return (
+            "unverifiable",
+            f"{named[0].name} is not a number",
+            f"{named[0].where()} — {named[0].render()} cannot be compared with the claimed count",
+        )
     if not candidates and not defaults:
         return (
             "unverifiable",
@@ -831,7 +875,7 @@ def _judge_retry(sentence: str, claimed: float, scan: _Scan) -> tuple[str, str, 
         )
     if candidates:
         best = sorted(candidates, key=lambda constant: -_affinity(constant.name, sentence))[0]
-        actual = float(best.value)
+        actual = _numeric(best.value)
         if abs(actual - claimed) < 1e-9:
             return ("verified", best.render(), f"{best.where()} — {best.render()}")
         return ("drift", best.render(), f"{best.where()} — {best.render()} (claimed {_fmt_number(claimed)})")

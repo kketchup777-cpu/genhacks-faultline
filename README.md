@@ -369,7 +369,7 @@ scripts/
   check_doc_numbers.py   fails the build when a doc quotes a number the tool disagrees with
   field.sh               runs the real tool on public repos at pinned commits (needs network)
 examples/                 a copy-paste GitHub Action (not enabled here)
-tests/                   80 tests: mutator, the inject→run→prove→repair chain, claims, scoring
+tests/                   91 tests: mutator, the inject→run→prove→repair chain, claims, scoring
 ui/                      standalone static report (no build step, no network)
 docs/                    report schema, internal contracts, corpus authoring spec
 DESIGN.md                why the kill matrix looks the way it does

@@ -60,6 +60,37 @@ The ledger refuses to post an unbalanced entry (raises `ValueError`).
 """
 
 
+# Every constant here is deliberately the wrong type. A cap-shaped name holding a string is
+# ordinary in real code (`STATE_ESCAPED = "escaped"` in this very repo crashed the tool), and a
+# claim judge that assumes numbers turns "unrelated constant" into an unhandled ValueError.
+ODD_TYPES = '''
+"""Constants whose names look numeric and whose values are not."""
+
+MAX_TOKENS = "escaped"
+MIN_BALANCE = None
+MAX_RETRIES = True
+RATE_LIMIT = b"fast"
+CEILING = 3 + 4j
+TIMEOUT_SECONDS = "10"
+MAX_ATTEMPTS = "three"
+DEDUPE_RATE = 25
+
+def clamp(value, cap=40.0):
+    if value > cap:
+        return cap
+    return value
+'''
+
+ODD_README = """
+# Odd
+
+Late fees are capped at **$250** so one invoice cannot explode.
+
+Retries reduce duplicate deliveries by **25%**.
+
+Up to 5 attempts are made before a job is dropped.
+"""
+
 def _build(root: Path, *, module: str = MODULE, readme: str = README) -> Path:
     (root / "ledger").mkdir(parents=True, exist_ok=True)
     (root / "ledger" / "__init__.py").write_text("", encoding="utf-8")
@@ -137,6 +168,94 @@ class ClaimDriftTests(unittest.TestCase):
         percent = next(claim for claim in claims if claim.kind == "percent")
         self.assertEqual(percent.status, "verified", percent.evidence)
         self.assertIn("DEDUPE_RATE", percent.actual)
+
+    def test_non_numeric_constants_cannot_crash_the_cap_judge(self) -> None:
+        root = _build(Path(self._tmp.name) / "odd", module=ODD_TYPES, readme=ODD_README)
+        claims = analyze_claims("ledger", root)  # must not raise
+        cap = next(claim for claim in claims if claim.kind == "numeric_cap")
+        self.assertIn(cap.status, {"unverifiable", "drift"})
+        self.assertNotIn("Traceback", cap.evidence)
+
+    def test_cap_judge_says_which_constant_was_not_a_number(self) -> None:
+        # With string/bool/None caps and one real number, the number must win; the caller is
+        # never told "no cap constant exists" while five of them sit in the file.
+        module = ODD_TYPES.replace("def clamp", "FEE_CAP = 40.0\n\n\ndef clamp")
+        root = _build(Path(self._tmp.name) / "mixed", module=module, readme=ODD_README)
+        claim = next(c for c in analyze_claims("ledger", root) if c.kind == "numeric_cap")
+        self.assertIn("FEE_CAP", claim.actual)
+
+    def test_cap_judge_prefers_a_number_over_a_non_numeric_affinity_match(self) -> None:
+        # Neither constant shares a word with the sentence, so the judge would normally decline.
+        # It must still decline *without* comparing a string to 250 on the way.
+        root = _build(
+            Path(self._tmp.name) / "decline",
+            module='MAX_FOO = "x"\nMAX_BAR = None\n',
+            readme="# X\n\nRequests are capped at **$250**.\n",
+        )
+        claim = next(c for c in analyze_claims("ledger", root) if c.kind == "numeric_cap")
+        self.assertEqual(claim.status, "unverifiable")
+        self.assertTrue(claim.actual)
+        self.assertIn("MAX_", claim.evidence)
+
+    def test_infinite_literal_cannot_crash_the_judges(self) -> None:
+        # `1e309` is a legal float literal that parses to infinity. It passes isinstance(float),
+        # and int(inf) raises OverflowError, so it used to crash in render() before reaching any
+        # comparison. It must be declined and named, not compared.
+        root = _build(
+            Path(self._tmp.name) / "inf",
+            module="FEE_CAP = 1e309\nMAX_ATTEMPTS = 1e309\nDEDUPE_RATE = 1e309\n",
+            readme="# X\n\nFees are capped at **$250**. Up to 5 attempts.\n",
+        )
+        claims = analyze_claims("ledger", root)  # must not raise
+        cap = next(claim for claim in claims if claim.kind == "numeric_cap")
+        self.assertEqual(cap.status, "unverifiable")
+        self.assertIn("FEE_CAP", cap.evidence)
+        self.assertIn("not a number", cap.actual)
+
+    def test_nan_literal_cannot_crash_the_judges(self) -> None:
+        root = _build(
+            Path(self._tmp.name) / "nan",
+            module="FEE_CAP = 1e309 - 1e309\n",
+            readme="# X\n\nFees are capped at **$250**.\n",
+        )
+        claims = analyze_claims("ledger", root)  # must not raise
+        cap = next(claim for claim in claims if claim.kind == "numeric_cap")
+        self.assertEqual(cap.status, "unverifiable")
+
+    def test_float_wrapped_infinity_is_not_a_cap_constant(self) -> None:
+        # `float('inf')` is a Call, not an ast.Constant, so it is not collected at all: the
+        # honest answer is "no cap constant exists", not a comparison.
+        root = _build(
+            Path(self._tmp.name) / "callinf",
+            module="FEE_CAP = float('inf')\n",
+            readme="# X\n\nFees are capped at **$250**.\n",
+        )
+        claims = analyze_claims("ledger", root)
+        cap = next(claim for claim in claims if claim.kind == "numeric_cap")
+        self.assertEqual(cap.status, "unverifiable")
+        self.assertIn("no cap-like constant", cap.actual)
+
+    def test_integer_rate_is_recomputed_not_ignored(self) -> None:
+        # `DEDUPE_RATE = 25` means 25%; requiring isinstance(float) silently dropped it and
+        # reported "no rate constant" for a file that had one.
+        root = _build(
+            Path(self._tmp.name) / "intrate",
+            module='DEDUPE_RATE = 25\n',
+            readme="# X\n\nRetries reduce duplicate deliveries by **25%**.\n",
+        )
+        claim = next(c for c in analyze_claims("ledger", root) if c.kind == "percent")
+        self.assertEqual(claim.status, "verified", claim.evidence)
+        self.assertIn("DEDUPE_RATE", claim.actual)
+
+    def test_non_numeric_attempt_constant_cannot_crash_the_retry_judge(self) -> None:
+        root = _build(
+            Path(self._tmp.name) / "oddretry",
+            module='MAX_ATTEMPTS = "three"\n',
+            readme="# X\n\nUp to 3 attempts are made before a job is dropped.\n",
+        )
+        claim = next(c for c in analyze_claims("ledger", root) if c.kind == "retry_count")
+        self.assertEqual(claim.status, "unverifiable")
+        self.assertIn("MAX_ATTEMPTS", claim.evidence)
 
     def test_doctest_mismatch_is_drift(self) -> None:
         module = MODULE.replace(">>> band(41)\n    'high'", ">>> band(41)\n    'medium'")
