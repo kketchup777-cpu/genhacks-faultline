@@ -280,7 +280,7 @@ pre {
 }
 
 /* The hero is one PR; the strip under it is navigation. Neither may push the matrix below
-   the fold at 1440x900 (docs/REVIEW.md F6). */
+   the fold at 1440x900. */
 .section--tight {
   margin-top: 14px;
 }
@@ -1476,6 +1476,7 @@ code.inline-code {
 }
 
 .row-sub code.inline-code,
+.claims code.inline-code,
 .quote code.inline-code {
   font-size: 0.92em;
   white-space: normal;

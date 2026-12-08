@@ -16,18 +16,16 @@
   var FAULT_CLASS_ORDER = [
     "sign_flip",
     "threshold_flatten",
-    "mock_bypass",
     "early_return",
     "boundary_off_by_one",
     "doc_metric_drift"
   ];
 
-  /* Used only when report.fault_classes is missing: the schema fixes these six
+  /* Used only when report.fault_classes is missing: the schema fixes these five
    * ids, so the labels are not invented, just restated. */
   var FALLBACK_CLASS_TEXT = {
     sign_flip: ["Sign Flip", "A sign or absolute value flips the result."],
     threshold_flatten: ["Threshold Flatten", "A safety limit is replaced by zero or dropped."],
-    mock_bypass: ["Mock Bypass", "The repo's own tests replace the function under test."],
     early_return: ["Early Return", "A guard returns early, returns nothing, or swallows the error."],
     boundary_off_by_one: ["Off By One", "A limit is one too many or one too few."],
     doc_metric_drift: ["Claim Drift", "The README promises a number the code does not produce."]
@@ -201,11 +199,13 @@
       return "Green because the suite passes, false because bugs walk straight through it.";
     }
     if (verdict === "HARDENED") {
-      return "Every edit we can prove is a bug is caught by a test.";
+      return "This suite scores at least 95; check the matrix for any remaining escapes.";
     }
     if (verdict === "MOSTLY TESTED") {
       return "Most edits are caught; the crimson cells are the gaps.";
     }
+    if (verdict === "BASELINE FAILED") return "The original tests failed before any edit. Fix them and scan again.";
+    if (verdict === "INSUFFICIENT EVIDENCE") return "Too few confirmed outcomes to grade this suite.";
     if (verdict === "SUITE DID NOT RUN") {
       return "We could not execute this repo's tests, so nothing here is verified.";
     }
@@ -331,9 +331,7 @@
 
   function renderHero(report) {
     var host = clear(byId("hero"));
-    // The landing object is ONE pull request (DESIGN.md item 1). The corpus aggregate lives in
-    // the Benchmark section, because "34 of 336 across 7 repos" answers a question nobody asked
-    // before they know what a planted bug is.
+    // Start with one pull request. The corpus aggregate belongs in the Benchmark section.
     var selected = repo() || (report.repos || [])[0] || {};
     var s = selected || {};
     var counts = repoCounts(selected);
@@ -342,9 +340,9 @@
     var review = int(s.needs_review, 0);
     var harmless = int(s.equivalent_escapes, 0);
     var suite = s.suite || {};
-    var green = suite.exit_code === 0;
+    var green = suite.exit_code === 0 && suite.tests_run > 0;
 
-    var scoreValue = num(s.trust_score, null);
+    var scoreValue = s.verdict === "INSUFFICIENT EVIDENCE" ? null : num(s.trust_score, null);
     var scoreBox = h(
       "div",
       { class: "hero__score" },
@@ -392,7 +390,7 @@
           class: "fact__label",
           text: green
             ? "the suite exits 0 · " + int(counts.killed, 0) + " edits caught"
-            : "the suite was already failing"
+            : suite.tests_run ? "the original tests failed" : "no original tests ran"
         })
       )
     );
@@ -574,11 +572,11 @@
     var harmless = int(repo && repo.equivalent_escapes, 0);
     var green = suite.exit_code === 0;
     var tests = int(suite.tests_run, 0);
-    if (!green) {
+    if (!green || !tests) {
       host.className = "matrix-verdict matrix-verdict--bad";
       host.appendChild(
         h("span", {
-          text: "✗ the suite was already failing before any edit — nothing here can be trusted"
+          text: tests ? "The original suite failed. Fix the baseline before measuring test coverage." : "No tests ran on the original. Mutation results cannot be scored."
         })
       );
       return;
@@ -732,6 +730,7 @@
 
   function rowMatches(row) {
     // Only a proven escape counts as "escaped" for the filter; review rows are a third state.
+    if (row.kind === "claim" && state.statusFilter !== "all") return false;
     if (state.statusFilter === "escaped" && row.escaped === 0) return false;
     if (state.statusFilter === "review" && row.review === 0) return false;
     if (state.statusFilter === "killed" && (row.escaped > 0 || row.review > 0 || row.total === 0)) return false;
@@ -879,7 +878,7 @@
       if (row.subRich) sub.appendChild(richText(row.sub));
       else sub.textContent = row.sub;
       th.appendChild(sub);
-      th.appendChild(
+      if (row.kind !== "claim") th.appendChild(
         h(
           "span",
           { class: "row-escapes" + (row.escaped > 0 ? " row-escapes--bad" : "") },
@@ -928,7 +927,7 @@
           "aria-label":
             (cls.label || cls.id) +
             ": " +
-            (STATE_SPOKEN[cellState] || cellState) +
+            (cell.claim ? cell.claim.status : STATE_SPOKEN[cellState] || cellState) +
             (count > 1 ? ", " + count + " edits" : "") +
             " in " + row.label +
             " — open details",
@@ -936,7 +935,7 @@
             openDetail(row.key, cls.id, event.currentTarget);
           }
         });
-        btn.appendChild(h("span", { text: STATE_WORD[cellState] || cellState }));
+        btn.appendChild(h("span", { text: cell.claim ? CHIP_TEXT[cell.claim.status] : STATE_WORD[cellState] || cellState }));
         if (count > 1) btn.appendChild(h("span", { class: "mx__count", text: "× " + count }));
         td.appendChild(btn);
         tr.appendChild(td);
@@ -975,7 +974,7 @@
       );
     }
 
-    // the matrix scrolls horizontally once the six classes no longer fit
+    // the matrix scrolls horizontally once the classes no longer fit
     var wrap = byId("matrix-wrap");
     var scrollHint = byId("matrix-scroll-hint");
     var overflowing = wrap.scrollWidth - wrap.clientWidth > 8;
@@ -1136,7 +1135,7 @@
     var head = h(
       "div",
       { class: "pane__head" },
-      h("span", { text: "Injected bug" }),
+      h("span", { text: "− original / + mutated" }),
       h("span", { class: "pane__badge", text: failure.operator || "mutation" })
     );
     pane.appendChild(head);
@@ -1323,7 +1322,7 @@
       var survivedHere = cell.failures.filter(function (f) { return f.status === "survived"; });
       var provenHere = cell.failures.filter(function (f) { return f.state === "escaped"; });
       var reviewHere = cell.failures.filter(function (f) { return f.state === "review"; });
-      meta.appendChild(statusChip(provenHere.length ? "escaped" : reviewHere.length ? "review" : "killed"));
+      meta.appendChild(statusChip(cell.state));
       if (cell.failures.length > 1) {
         meta.appendChild(
           h("span", {
@@ -1331,7 +1330,7 @@
             text:
               cell.failures.length +
               " injected bugs in this cell" +
-              (survivedHere.length ? " · " + survivedHere.length + " escaped" : "")
+              (provenHere.length ? " · " + provenHere.length + " proven escapes" : "")
           })
         );
       }
@@ -1428,7 +1427,7 @@
           )
         );
         // Collapsed to the first assertion so the green-log/broken-line pair stays the focus
-        // (REVIEW §4 item 8). Full source is one click away, never hidden.
+        // Full source is one click away, never hidden.
         // Skip the module docstring and the import preamble: what a reader wants to see first is
         // the call and the assertion it pins, not the licence header.
         var snippetLines = String(ct.snippet).split("\n");
@@ -1587,7 +1586,7 @@
       var textEl = h("span", { class: "claims__text" });
       textEl.appendChild(richText(claim.text || ""));
       textTd.appendChild(textEl);
-      if (claim.why) textTd.appendChild(h("span", { class: "claims__why", text: claim.why }));
+      if (claim.why) textTd.appendChild(h("span", { class: "claims__why" }, richText(claim.why)));
       if (claim.kind) textTd.appendChild(h("span", { class: "claims__kind", text: claim.kind }));
       tr.appendChild(textTd);
 
@@ -1600,19 +1599,19 @@
       );
       tr.appendChild(statusTd);
 
-      tr.appendChild(
-        h("td", { "data-label": "Claimed" }, h("span", { class: "claims__val", text: claim.claimed || "—" }))
-      );
-      tr.appendChild(
-        h("td", { "data-label": "Actual in code" }, h("span", { class: "claims__val", text: claim.actual || "—" }))
-      );
-      tr.appendChild(
-        h(
-          "td",
-          { "data-label": "Evidence" },
-          h("span", { class: "claims__evidence", text: claim.evidence || "—" })
-        )
-      );
+      /* Every cell goes through richText: the README sentences contain `**bold**` and `` `code` ``,
+         and printing them raw put literal asterisks and backticks in the table. */
+      [
+        ["Claimed", "claims__val", claim.claimed],
+        ["Actual in code", "claims__val", claim.actual],
+        ["Evidence", "claims__evidence", claim.evidence],
+      ].forEach(function (cell) {
+        var td = h("td", { "data-label": cell[0] });
+        var span = h("span", { class: cell[1] });
+        span.appendChild(richText(cell[2] || "—"));
+        td.appendChild(span);
+        tr.appendChild(td);
+      });
       body.appendChild(tr);
     });
   }
@@ -1675,7 +1674,7 @@
         pair.appendChild(
           h("span", {
             class: "bench__gap",
-            text: "every hardened fixture scores " + corpus.gap + " points above every weak one"
+            text: "every hardened fixture scores at least " + corpus.gap + " points above every weak one"
           })
         );
       }
@@ -1686,7 +1685,7 @@
           h("p", { class: "eyebrow", text: "Across " + (report.repos || []).length + " benchmark PRs" }),
           h("p", {
             class: "bench__note",
-            text: "The same feature, twice: once with tests that only look thorough, once with tests that pin the behaviour. Accuracy below is measured against bugs written by hand before the tool ran."
+            text: "Do stronger tests earn a higher score? Compare the weakest original and the highest-scoring hardened fixture. The tiles below explain how each benchmark measure is calculated."
           })
         )
       );

@@ -18,16 +18,18 @@ the reader already cares about:
   `should_abort`, `next_delay`) and, at the bottom of the same grid, the README claims
   (`Late fees are capped at $250`). Putting promises next to functions is the argument: both are
   things the PR asserted, and both are things nobody checked.
-- **Columns** are the six AI-failure signatures, in a fixed order: Sign Flip, Threshold
-  Flatten, Mock Bypass, Early Return, Boundary Off-by-One, Doc Metric Drift. A fixed order lets
-  a returning user compare two PRs by eye.
+- **Columns** are the five AI-failure signatures that are *kinds of edit*, in a fixed order:
+  Sign Flip, Threshold Flatten, Early Return, Boundary Off-by-One, Doc Metric Drift. A fixed
+  order lets a returning user compare two PRs by eye.
 
 Empty cells matter as much as filled ones: a row of empty cells says "this function happens not
 to be vulnerable to those kinds of break", which prevents the matrix from reading as fake noise.
 
-There are five columns, not six: *mocked* is a property of the **test** (the function is patched
-out), so it is a `MOCKED` badge on the row rather than a column that would steal an operator's own
-fault class.
+There are five columns, not six: *mock bypass* is a property of the **test** (the function is
+patched out), not a kind of edit, so it is a `MOCKED` badge on the row rather than a column that
+would steal the operator's own fault class. The same holds for doc drift, which is a row kind:
+it appears as a column because it is a distinct thing a PR can get wrong, but its rows are README
+claims rather than functions.
 
 ## Visual grammar
 
@@ -65,7 +67,7 @@ One pull request, not a corpus average. Live capture from `benchmarks/corpus/bil
 ```
 
 Order is deliberate: the number, then the verdict in words, then the sentence that *is* the
-argument (a fully green suite and six bugs), then the receipts. A judge who reads only the first
+argument (a fully green suite and eight bugs), then the receipts. A judge who reads only the first
 line still gets the finding; a judge who reads the third line gets the mechanism.
 
 Below the card, a one-line strip of benchmark PRs (navigation, not content), then the matrix —
