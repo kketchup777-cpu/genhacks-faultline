@@ -19,12 +19,14 @@ from __future__ import annotations
 import ast
 import json
 import math
+import os
 import re
 import subprocess
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from faultline.util import child_env, python_executable
+from faultline.util import SKIP_DIR_NAMES, child_env, python_executable
 
 CLAIM_KINDS: tuple[str, ...] = (
     "numeric_cap",
@@ -130,6 +132,7 @@ class _DocBlock:
 
 @dataclass
 class _Scan:
+    files: set[str]
     constants: list[_Constant]
     comparisons: list[_Comparison]
     raises: list[_RaiseSite]
@@ -153,15 +156,15 @@ class _Scan:
                 return block
         return None
 
-    def constant_named(self, name: str) -> _Constant | None:
+    def constant_named(self, name: str, relpath: str) -> _Constant | None:
         for constant in self.constants:
-            if constant.name == name:
+            if constant.name == name and constant.relpath == relpath:
                 return constant
         return None
 
-    def default_named(self, function: str, name: str) -> float | None:
+    def default_named(self, function: str, name: str, relpath: str) -> float | None:
         for site in self.comparisons:
-            if site.operator == "=" and site.function == function and site.other == name:
+            if site.relpath == relpath and site.operator == "=" and site.function == function and site.other == name:
                 return site.literal
         return None
 
@@ -188,6 +191,18 @@ def _action_of(body: list[ast.stmt]) -> str:
     return ""
 
 
+def _source_files(repo_root: Path) -> Iterator[Path]:
+    """A nested Faultline manifest starts an independent scan, including its own imports."""
+    for directory, dirs, files in os.walk(repo_root):
+        if Path(directory) != repo_root and "faultline.json" in files:
+            dirs.clear()
+            continue
+        dirs[:] = [name for name in dirs if name not in SKIP_DIR_NAMES and name not in {"tests", "test"}]
+        for name in files:
+            if name.endswith(".py") and not name.startswith("test_") and name != "conftest.py":
+                yield Path(directory) / name
+
+
 def _scan_package(repo_root: Path) -> _Scan:
     constants: list[_Constant] = []
     comparisons: list[_Comparison] = []
@@ -196,13 +211,10 @@ def _scan_package(repo_root: Path) -> _Scan:
     modules: list[_DocBlock] = []
     functions: dict[str, list[str]] = {}
 
-    for path in sorted(repo_root.rglob("*.py")):
-        parts = path.relative_to(repo_root).parts
-        if any(part in {"tests", "test", "__pycache__", ".venv", "venv", "build", "dist"} for part in parts[:-1]):
-            continue
-        if path.name.startswith("test_") or path.name == "conftest.py":
-            continue
+    files: set[str] = set()
+    for path in sorted(_source_files(repo_root)):
         relpath = path.relative_to(repo_root).as_posix()
+        files.add(relpath)
         try:
             source = path.read_text(encoding="utf-8")
             tree = ast.parse(source)
@@ -231,7 +243,7 @@ def _scan_package(repo_root: Path) -> _Scan:
             flags=flags,
             functions=functions,
         )
-    return _Scan(constants, comparisons, raises, flags, modules, functions)
+    return _Scan(files, constants, comparisons, raises, flags, modules, functions)
 
 
 def _visit(
@@ -381,9 +393,9 @@ def _visit_function(
             func = child.func
             attr = getattr(func, "attr", "")
             if attr == "add_argument" and child.args:
-                first = child.args[0]
-                if isinstance(first, ast.Constant) and isinstance(first.value, str) and first.value.startswith("-"):
-                    flags.append(_Flag(first.value, relpath, child.lineno))
+                for arg in child.args:
+                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value.startswith("-"):
+                        flags.append(_Flag(arg.value, relpath, child.lineno))
 
 
 def _terminates(body: list[ast.stmt]) -> bool:
@@ -449,14 +461,41 @@ _RAISE_RE = re.compile(
 )
 _DOCTEST_RE = re.compile(r"^\s*>>>\s?(.*)$")
 
+# Mask only attributed quotations. Backticks around a number, flag or command in a
+# direct promise are Markdown formatting, not grounds for dropping the claim.
+_QUOTED_MENTION_RE = re.compile(
+    r"\b(?:claims?|promises?|says?|states?|quotes?|against)\s*:?\s*\*{0,2}"
+    r"(?P<q>``|`|\"|')(?:(?!(?P=q)).)+(?P=q)\*{0,2}", re.IGNORECASE,
+)
+# A complete quoted sentence followed by commentary about the wording is a mention.
+# This also covers a quote without an attribution before it.
+_QUOTED_SUBJECT_RE = re.compile(
+    r"(?P<q>``|`|\")(?:(?!(?P=q)).)+(?P=q)\s+"
+    r"(?=(?:stays?|sounds?|reads?|is (?:checked|compared|quoted))\b)", re.IGNORECASE,
+)
+_DIFF_HEADER_RE = re.compile(r"^(?:diff --git |--- (?:a/|/dev/null)|\+\+\+ (?:b/|/dev/null)|@@ -\d)")
+_PYTHON_CLI_RE = re.compile(r"\bpython(?:\d+(?:\.\d+)*)?\s+(?:-m\s+([\w.]+)|(?:\./)?([\w./-]+\.py))\b")
+_SOURCE_REF_RE = re.compile(r"`([\w./-]+\.py)`")
+
+
+def _claim_prose(line: str) -> str:
+    # Preserve offsets so sentence splitting can ignore punctuation inside mentioned text.
+    def blank(match: re.Match[str]) -> str:
+        return "_" * len(match[0])
+
+    return _QUOTED_SUBJECT_RE.sub(blank, _QUOTED_MENTION_RE.sub(blank, line))
+
 
 def _sentences(line: str) -> list[str]:
     line = line.strip()
-    if not line:
+    if not line or _DIFF_HEADER_RE.match(line):
         return []
-    # Never split inside inline code or bold spans; the naive split is good enough there.
-    parts = _SENTENCE_SPLIT.split(line)
-    return [part.strip() for part in parts if part.strip()]
+    parts = []
+    start = 0
+    for boundary in _SENTENCE_SPLIT.finditer(_claim_prose(line)):
+        parts.append(line[start:boundary.start()])
+        start = boundary.end()
+    return [*parts, line[start:]]
 
 
 def _readme_doctests(repo_root: Path) -> list[tuple[int, str, str]]:
@@ -529,8 +568,15 @@ def _docstring_sentences(scan: _Scan) -> list[tuple[str, int, str, _DocBlock]]:
     for module in scan.modules:
         if not module.docstring:
             continue
+        in_diff = False
         for offset, raw in enumerate(module.docstring.splitlines()):
             stripped = raw.strip()
+            if _DIFF_HEADER_RE.match(stripped):
+                in_diff = True
+            if not stripped:
+                in_diff = False
+            if in_diff:
+                continue
             if not stripped or _DOCTEST_RE.match(stripped):
                 continue
             for sentence in _sentences(stripped):
@@ -795,21 +841,26 @@ def _judge_direction(sentence: str, word: str, claimed: float, scan: _Scan) -> t
     expected = _DIRECTION_WORDS.get(word.lower().split()[0], ())
     if not expected:
         return ("unverifiable", "", "the comparison direction is ambiguous")
-    hits = [site for site in scan.comparisons if abs(site.literal - claimed) < 1e-9 and site.operator != "="]
+    # When docs name a script, an unrelated module cannot confirm or contradict it.
+    sources = set(_SOURCE_REF_RE.findall(sentence))
+    comparisons = [site for site in scan.comparisons if not sources or site.relpath in sources]
+    hits = [site for site in comparisons if abs(site.literal - claimed) < 1e-9 and site.operator != "="]
     resolved_hits: list[_Comparison] = []
-    for site in scan.comparisons:
+    for site in comparisons:
         if site.operator == "=" or not site.other.isidentifier():
             continue
-        value = scan.default_named(site.function, site.other)
+        value = scan.default_named(site.function, site.other, site.relpath)
         if value is None:
-            constant = scan.constant_named(site.other)
+            constant = scan.constant_named(site.other, site.relpath)
             value = float(constant.value) if constant and isinstance(constant.value, float) else None
         if value is not None and abs(value - claimed) < 1e-9:
             resolved_hits.append(site)
     if not hits and not resolved_hits:
-        defaults = [site for site in scan.comparisons if site.operator == "=" and abs(site.literal - claimed) < 1e-9]
+        defaults = [site for site in comparisons if site.operator == "=" and abs(site.literal - claimed) < 1e-9]
         if defaults:
             return ("verified", defaults[0].render(), f"{defaults[0].where()} — default argument {defaults[0].render()}")
+        if sources:
+            return ("unverifiable", "no matching literal comparison", f"no direct comparison with {_fmt_number(claimed)} in {', '.join(sorted(sources))}; the threshold may be data-driven")
         return (
             "drift",
             f"no comparison against {_fmt_number(claimed)}",
@@ -847,13 +898,30 @@ def _judge_direction(sentence: str, word: str, claimed: float, scan: _Scan) -> t
 
 
 def _judge_flag(sentence: str, flag: str, scan: _Scan) -> tuple[str, str, str]:
-    for known in scan.flags:
+    command = _PYTHON_CLI_RE.search(sentence.partition(flag)[0])
+    candidates = scan.flags
+    if command:
+        module, script = command.groups()
+        if module:
+            stem = module.replace(".", "/")
+            paths = {stem + ".py", stem + "/__main__.py"}
+            if not paths & scan.files:
+                package = stem.split("/")[0] + "/"
+                if any(path.startswith(package) for path in scan.files):
+                    return ("drift", "module not found", f"no local module `{module}` to accept `{flag}`")
+                return ("unverifiable", "module outside scan", f"cannot check `{module}` for `{flag}`")
+        else:
+            paths = {script}
+        candidates = [known for known in candidates if known.relpath in paths]
+    for known in candidates:
         if known.flag == flag:
             return ("verified", f"{flag} defined", f"{known.where()} — argparse defines `{flag}`")
+    if not candidates or command is None:
+        return ("unverifiable", "no matching option parser", f"no identified argparse parser for the command can confirm `{flag}`")
     return (
         "drift",
         "flag not defined",
-        f"no argparse definition of `{flag}` anywhere in the package",
+        f"no argparse definition of `{flag}` in the scanned command",
     )
 
 
@@ -921,13 +989,14 @@ def _judge_raise(sentence: str, exception: str, scan: _Scan) -> tuple[str, str, 
     return ("verified", f"raise {raised}", f"{best.where()} — {detail}")
 
 
-def _run_doctest(repo_root: Path, module: _DocBlock, expression: str) -> tuple[bool, str]:
+def _run_doctest(repo_root: Path, module: _DocBlock, expression: str) -> tuple[str, str]:
     script = r"""
-import importlib, sys, traceback
+import contextlib, importlib, io, sys
 root, module_name, expression = sys.argv[1], sys.argv[2], sys.argv[3]
 sys.path.insert(0, root)
 try:
-    module = importlib.import_module(module_name)
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        module = importlib.import_module(module_name)
 except BaseException as error:
     print("__IMPORT_ERROR__ " + f"{type(error).__name__}: {error}")
     raise SystemExit(0)
@@ -939,12 +1008,14 @@ except SyntaxError:
         exec(compile(expression, "<doctest>", "exec"), namespace)
         print("__NO_OUTPUT__")
     except BaseException as error:
-        print("__ERROR__ " + f"{type(error).__name__}: {error}")
+        tag = "__IMPORT_ERROR__ " if isinstance(error, ImportError) else "__ERROR__ "
+        print(tag + f"{type(error).__name__}: {error}")
     raise SystemExit(0)
 try:
     value = eval(compiled, namespace)
 except BaseException as error:
-    print("__ERROR__ " + f"{type(error).__name__}: {error}")
+    tag = "__IMPORT_ERROR__ " if isinstance(error, ImportError) else "__ERROR__ "
+    print(tag + f"{type(error).__name__}: {error}")
     raise SystemExit(0)
 print(repr(value))
 """
@@ -960,21 +1031,24 @@ print(repr(value))
             errors="replace",
         )
     except (subprocess.TimeoutExpired, OSError) as error:
-        return False, f"could not run: {error}"
+        return "unverifiable", f"could not run: {error}"
     output = completed.stdout.strip()
+    if completed.returncode:
+        return "unverifiable", f"interpreter exited with {completed.returncode}"
     if output.startswith("__IMPORT_ERROR__"):
-        return False, output[len("__IMPORT_ERROR__ ") :]
+        return "unverifiable", output[len("__IMPORT_ERROR__ ") :]
     if output.startswith("__ERROR__"):
-        return False, output[len("__ERROR__ ") :]
+        return "drift", output[len("__ERROR__ ") :]
     if output == "__NO_OUTPUT__":
-        return False, "the example produced no value"
-    return True, output
+        return "drift", "the example produced no value"
+    return "ran", output
 
 
 def _judge_doctest(repo_root: Path, module: _DocBlock, expression: str, expected: str) -> tuple[str, str, str]:
-    ok, output = _run_doctest(repo_root, module, expression)
-    if not ok:
-        return ("drift", output[:120], f"{module.relpath} — `>>> {expression}` fails: {output[:120]}")
+    status, output = _run_doctest(repo_root, module, expression)
+    if status != "ran":
+        reason = "could not run" if status == "unverifiable" else "fails"
+        return (status, output[:120], f"{module.relpath} — `>>> {expression}` {reason}: {output[:120]}")
     normalised_expected = " ".join(expected.split()).replace('"', "'")
     normalised_actual = " ".join(output.split()).replace('"', "'")
     if not normalised_expected:
@@ -1024,46 +1098,44 @@ def extract_claims(repo_root: Path) -> list[Claim]:
         handled: set[str] = set()
         # A sentence that promises an error, or that lists test coverage, is not a cap claim —
         # reading it as one manufactures drift out of an honest sentence.
-        cap_eligible = not (
-            _RAISE_RE.search(sentence)
-            or _TEST_TALK_RE.search(sentence)
-        )
-        cap = (_CAP_RE.search(sentence) or _CAP_ALT_RE.search(sentence)) if cap_eligible else None
+        prose = _claim_prose(sentence)
+        cap_eligible = not (_RAISE_RE.search(prose) or _TEST_TALK_RE.search(prose))
+        cap = (_CAP_RE.search(prose) or _CAP_ALT_RE.search(prose)) if cap_eligible else None
         if cap:
             claimed_value = _clean_number(cap.group(1))
             handled.add(sentence)
-            add("numeric_cap", sentence, cap.group(0).strip(), _judge_cap(sentence, claimed_value, scan))
-        percent = _PERCENT_RE.search(sentence)
-        if percent and _PERCENT_CONTEXT.search(sentence):
+            add("numeric_cap", sentence, cap.group(0).strip(), _judge_cap(prose, claimed_value, scan))
+        percent = _PERCENT_RE.search(prose)
+        if percent and _PERCENT_CONTEXT.search(prose):
             handled.add(sentence)
             add(
                 "percent",
                 sentence,
                 percent.group(0),
-                _judge_percent(sentence, float(percent.group(1)), scan),
+                _judge_percent(prose, float(percent.group(1)), scan),
             )
-        direction = _DIRECTION_RE.search(sentence)
+        direction = _DIRECTION_RE.search(prose)
         if direction and sentence not in handled:
             handled.add(sentence)
             add(
                 "threshold_direction",
                 sentence,
                 f"{direction.group(1)} {direction.group(2)}",
-                _judge_direction(sentence, direction.group(1), float(direction.group(2)), scan),
+                _judge_direction(prose, direction.group(1), float(direction.group(2)), scan),
             )
-        flags = [group for match in _FLAG_RE.finditer(sentence) for group in match.groups() if group]
+        flags = [group for match in _FLAG_RE.finditer(prose) for group in match.groups() if group]
         if flags:
             unique_flags = list(dict.fromkeys(flags))
-            add("cli_flag", sentence, unique_flags[0], _judge_flag(sentence, unique_flags[0], scan))
+            add("cli_flag", sentence, unique_flags[0], _judge_flag(prose, unique_flags[0], scan))
             handled.add(sentence)
-        retry = _RETRY_RE.search(sentence)
+        retry = _RETRY_RE.search(prose)
         if retry:
             handled.add(sentence)
-            add("retry_count", sentence, f"{retry.group(1)} attempts", _judge_retry(sentence, float(retry.group(1)), scan))
-        guarantee = _RAISE_RE.search(sentence)
+            add("retry_count", sentence, f"{retry.group(1)} attempts", _judge_retry(prose, float(retry.group(1)), scan))
+        guarantee = _RAISE_RE.search(prose)
         if guarantee:
             handled.add(sentence)
-            add("raise_guarantee", sentence, guarantee.group(1), _judge_raise(sentence, guarantee.group(1), scan))
+            add("raise_guarantee", sentence, guarantee.group(1), _judge_raise(prose, guarantee.group(1), scan))
 
     readme_examples = []
     for lineno, expression, expected in _readme_doctests(repo_root):

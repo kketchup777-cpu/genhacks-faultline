@@ -7,6 +7,7 @@ executed example agrees, and ``drift`` when the code provably disagrees. Anythin
 
 from __future__ import annotations
 
+import json
 import tempfile
 import textwrap
 import unittest
@@ -265,6 +266,78 @@ class ClaimDriftTests(unittest.TestCase):
         self.assertEqual(doctest.status, "drift")
         self.assertIn("high", doctest.actual)
 
+    def test_quoted_mentions_are_not_claims_but_direct_clauses_and_bullets_are(self) -> None:
+        root = _build(self.root, module="FEE_CAP = 25\n", readme='''
+            The fixture says "Anything above 90 days is rejected. Up to 5 attempts are made."
+            The README claim `Up to 5 attempts` is compared against a constant.
+            Compare the output against "Late fees are capped at $250".
+            The docs quote `Run --strict` but late fees are capped at `$25`.
+            - Late fees are capped at **$250**.
+        ''')
+        self.assertEqual([(c.kind, c.status) for c in extract_claims(root)],
+                         [("numeric_cap", "verified"), ("numeric_cap", "drift")])
+
+    def test_diff_and_script_options_are_not_package_flags(self) -> None:
+        module = '''
+            """Example patch::
+
+                diff --git a/x b/x
+                @@ -1 +1 @@
+                +Run --unsafe to ignore the limit.
+            """
+            def parser(p):
+                p.add_argument('-s', '--strict')
+        '''
+        _build(self.root, module=module, readme='''
+            Run `python scripts/report.py --strict` to filter rows.
+            Run `python -m ledger.core --strict` to filter rows.
+            Run `python -m ledger.core --missing` to save rows.
+        ''')
+        (self.root / "scripts").mkdir()
+        (self.root / "scripts/report.py").write_text("import sys\nstrict = '--strict' in sys.argv\n")
+        self.assertEqual([(c.claimed, c.status) for c in extract_claims(self.root)],
+                         [("--strict", "unverifiable"), ("--strict", "verified"), ("--missing", "drift")])
+
+    def test_data_driven_script_boundary_is_not_contradicted_by_unrelated_code(self) -> None:
+        root = _build(self.root, module="def allow(x): return x > 40\n",
+                      readme="`gate.py` fails if precision drops below 40.\n")
+        (root / "gate.py").write_text("thresholds = [40]\ndef fails(x): return x < thresholds[0]\n")
+        claim, = extract_claims(root)
+        self.assertEqual(claim.status, "unverifiable")
+        self.assertIn("gate.py", claim.evidence)
+
+    def test_nested_fixture_is_independent_but_plain_nested_package_is_in_scope(self) -> None:
+        root = _build(self.root, module="", readme="Late fees are capped at $25.\n")
+        nested = _build(root / "sample", module=MODULE, readme="Late fees are capped at $250.\n")
+        (nested / "faultline.json").write_text("{}")
+        own = root / "plugins" / "payments"
+        own.mkdir(parents=True)
+        (own / "config.py").write_text("FEE_CAP = 10\n")
+        parent, = extract_claims(root)
+        self.assertEqual((parent.status, parent.actual), ("drift", "FEE_CAP = 10"))
+        self.assertIn("plugins/payments/config.py", parent.evidence)
+        direct = extract_claims(nested)
+        self.assertTrue(any(c.kind == "numeric_cap" and c.status == "drift" for c in direct))
+        self.assertTrue(any(c.kind == "doctest_example" and c.status == "verified" for c in direct))
+
+    def test_doctest_setup_failure_is_not_a_runtime_counterexample(self) -> None:
+        module = '''
+            """Example.
+            >>> check()
+            2
+            """
+            import missing_fixture_dependency
+            def check(): raise ValueError('ImportError in message')
+        '''
+        root = _build(self.root, module=module, readme="")
+        setup, = extract_claims(root)
+        self.assertEqual(setup.status, "unverifiable")
+        self.assertIn("missing_fixture_dependency", setup.evidence)
+        _build(root, module=module.replace("import missing_fixture_dependency", ""), readme="")
+        runtime, = extract_claims(root)
+        self.assertEqual(runtime.status, "drift")
+        self.assertIn("ValueError", runtime.evidence)
+
     def test_summary_counts_add_up(self) -> None:
         stats = summarize(self.claims)
         self.assertEqual(
@@ -279,6 +352,24 @@ class ClaimDriftTests(unittest.TestCase):
     def test_empty_readme_yields_no_invented_claims(self) -> None:
         root = _build(Path(self._tmp.name) / "empty", module='"""Nothing to see."""\n', readme="# x\n")
         self.assertEqual(extract_claims(root), [])
+
+
+class DirectCorpusClaims(unittest.TestCase):
+    def test_claims_still_match_each_fixtures_labels(self) -> None:
+        corpus = Path(__file__).resolve().parents[1] / "benchmarks" / "corpus"
+        manifests = sorted(corpus.glob("*/faultline.json"))
+        self.assertTrue(manifests)
+        for path in manifests:
+            with self.subTest(fixture=path.parent.name):
+                labels = json.loads(path.read_text())["gt_claims"]
+                claims = extract_claims(path.parent)
+                for label in labels:
+                    match = next((c for c in claims if c.status == label["status"] and
+                                  (label["match"] in c.text or label["match"] in c.claimed)), None)
+                    self.assertIsNotNone(match, label)
+                    if label["status"] == "drift":
+                        claims.remove(match)  # two similar labels require two findings
+                self.assertFalse([c for c in claims if c.status == "drift"])
 
 
 if __name__ == "__main__":
