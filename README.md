@@ -13,7 +13,7 @@ that it passes on the original and fails on the broken copy.
  358 mutants injected across 7 AI-written PRs   →  279 caught  →  79 escaped the suite
   79 survivors probed against concrete inputs    →  41 proven regressions  →  16 harmless rewrites
   73 README claims cross-checked                 →  10 drift from the code
-  all 34 claimed escapes re-applied by an independent audit  →  precision 1.000
+  32 reported escapes re-applied by an independent audit     →  precision 1.000
 ```
 
 Run it: `./eval.sh` (no keys, no network, no container).
@@ -50,11 +50,10 @@ changed, and it treats the README as part of the artifact under test.
 ## The 30-second version
 
 1. `benchmarks/corpus/billing-fees` — an AI PR whose suite is **13/13 green**.
-2. Faultline injects 43 regressions into throwaway copies and runs the suite on each.
-3. **31 are caught, 12 survive.** Each survivor is replayed against concrete inputs to prove the
+2. Faultline injects 40 regressions into throwaway copies and runs the suite on each.
+3. **27 are caught, 13 survive.** Each survivor is replayed against concrete inputs to prove the
    behaviour really changed — that is the difference between *"the tests missed it"* and *"it
-   does not matter"*. **6 are proven regressions; the other 6 are harmless rewrites or cannot be
-   driven from outside.**
+   does not matter"*. **8 are proven regressions; the other 5 are equivalent rewrites.**
 4. The README claim `Late fees are capped at **$250**` is compared against `FEE_CAP = 25.00`
    and reported as drift, with the file and line. So is the docstring example that prints
    `862.0` while the code returns `850.0`.
@@ -369,7 +368,7 @@ scripts/
   check_doc_numbers.py   fails the build when a doc quotes a number the tool disagrees with
   field.sh               runs the real tool on public repos at pinned commits (needs network)
 examples/                 a copy-paste GitHub Action (not enabled here)
-tests/                   91 tests: mutator, the inject→run→prove→repair chain, claims, scoring
+tests/                   93 tests: mutator, the inject→run→prove→repair chain, claims, scoring
 ui/                      standalone static report (no build step, no network)
 docs/                    report schema, internal contracts, corpus authoring spec
 DESIGN.md                why the kill matrix looks the way it does

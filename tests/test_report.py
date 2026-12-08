@@ -436,6 +436,57 @@ class DocNumberTests(unittest.TestCase):
         finally:
             checker._texts["README.md"] = original
 
+    def test_demo_transcripts_are_parsed_and_checked(self) -> None:
+        """docs/DEMO.md quotes transcripts; each must be attributed to its own fixture.
+
+        The demo script shipped 43/31/12/6 for billing-fees for four commits while the tool
+        printed 40/27/13/8. Nothing parsed those blocks. This pins the parser: it must find both
+        transcripts, attach each to the fixture named in its own command line (not to whichever
+        fixture appeared earlier in the file), and see every number in them.
+        """
+        import importlib.util
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent.parent
+        spec = importlib.util.spec_from_file_location(
+            "check_doc_numbers", root / "scripts" / "check_doc_numbers.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)  # type: ignore[union-attr]
+
+        values = module.derived_values()
+        demo = (root / "docs" / "DEMO.md").read_text(encoding="utf-8")
+        found = module._demo_transcripts(demo, values["sections"])
+        fixtures = [fixture for _numbers, fixture in found]
+        self.assertIn("billing-fees", fixtures)
+        self.assertIn("billing-fees-hardened", fixtures)
+        for numbers, fixture in found:
+            section = values["sections"][fixture]
+            # The pairs must not be crossed: each block's numbers belong to its own fixture.
+            self.assertEqual(
+                int(numbers["mutants"]), section["counts"]["mutants"],
+                f"{fixture} transcript mutant count",
+            )
+            self.assertEqual(
+                int(numbers["trust"]), section["trust_score"],
+                f"{fixture} transcript trust score",
+            )
+
+    def test_the_committed_docs_have_no_stale_fixture_numbers(self) -> None:
+        """The whole check, end to end: 81 numbers across five docs, none stale."""
+        import importlib.util
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent.parent
+        spec = importlib.util.spec_from_file_location(
+            "check_doc_numbers", root / "scripts" / "check_doc_numbers.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)  # type: ignore[union-attr]
+        checker = module.check(module.derived_values(), None)
+        self.assertEqual(checker.problems, [], "\n".join(checker.problems))
+        self.assertGreaterEqual(checker.checked, 75, "the gate stopped covering as much")
+
     def test_equivalent_numbers_are_accepted(self) -> None:
         import importlib.util
         from pathlib import Path

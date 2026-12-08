@@ -59,12 +59,12 @@ The result is a report with a **Trust Score** (0–100), a verdict (`FALSE GREEN
 column per kind of break, green where the tests caught it and crimson where they didn't. Click a
 crimson cell to see the broken line next to the passing test log.
 
-Example from our benchmark: a billing PR with **13 of 13 tests passing**. Faultline made 43
-broken copies and the tests caught 31. Of the 12 that got through, 6 really change behaviour.
+Example from our benchmark: a billing PR with **13 of 13 tests passing**. Faultline made 40
+broken copies and the tests caught 27. Of the 13 that got through, 8 really change behaviour.
 One example: change `days_late > 0 and balance > 0` to `or` and an invoice that is already paid
 counts as past due, but every test still passes. The README promises fees "capped at $250";
-the code says `FEE_CAP = 25.00`. Trust score: 77/100, FALSE GREEN. The well-tested version of the
-same feature scores 100/100, HARDENED.
+the code says `FEE_CAP = 25.00`. Trust score: 71/100, FALSE GREEN. The well-tested version of the
+same feature scores 96/100, HARDENED.
 
 ## How we built it
 
@@ -118,10 +118,10 @@ Results from `./eval.sh` (reproducible with `./eval.sh --check`):
 
 - Every finding is a real broken copy that really passed the real tests. Nothing is a model's
   opinion, and no language model runs at runtime.
-- One command (`./eval.sh`) reproduces every number on this page in about 20 seconds, offline,
+- One command (`./eval.sh`) reproduces every number on this page in about 25 seconds, offline,
   with no dependencies to install.
 - It tells good tests from bad: every hardened fixture scores above every weak one, with a
-  23-point gap.
+  19-point gap.
 
 ## What we learned
 

@@ -12,9 +12,11 @@ Recording setup:
 - Run `./eval.sh --fast` once before recording so `ui/report.js` is fresh.
 - Nothing on screen should show a home directory, tokens or notifications.
 
-Every number below was measured on the commit being recorded with `python3 -m faultline scan …`
-and `./eval.sh --fast`; re-check them after any engine change and update the script before
-recording. The `scope :` line in beat 0:40 comes from a diff-scoped run (`--base`).
+Every number below is copied from `python3 -m faultline scan benchmarks/corpus/<fixture> --quiet`
+and `./eval.sh`. They are not hand-maintained: `scripts/check_doc_numbers.py` parses each
+transcript below, matches it to the fixture named in its own command line, and fails `./eval.sh`
+if any number disagrees with the last recorded report — the same gate the README goes through.
+Re-run `./eval.sh` after any engine change and the block above stays true by construction.
 
 ---
 
@@ -42,34 +44,33 @@ Lower-third caption: *"This is a benchmark PR we wrote to look like typical agen
 ```bash
 $ python3 -m faultline scan benchmarks/corpus/billing-fees --quiet
   suite : 13 tests, exit 0 — green
-  mutants: 43 injected, 31 killed, 12 survived, 0 invalid
-  escaped: 6 proven regressions, 1 equivalent rewrites ruled out
-  trust  : 77/100 (C) — FALSE GREEN
+  mutants: 40 injected, 27 killed, 13 survived, 0 invalid
+  escaped: 8 proven regressions, 5 equivalent rewrites ruled out
+  trust  : 71/100 (C) — FALSE GREEN
   claims : 9 checked, 4 drifted
-  time   : 1.7 s
+  time   : 2.2 s
 ```
 
 **Voice-over:**
-> "Faultline breaks the code on purpose, forty-three times, in the ways AI agents tend to break
+> "Faultline breaks the code on purpose, forty times, in the ways AI agents tend to break
 > it: a flipped sign, an `and` that becomes `or`, a limit set to zero. Each break goes into a
-> throwaway copy, and the project's own tests run against it. Thirty-one breaks were caught.
-> Twelve weren't. Then Faultline checks each survivor against real inputs, so it can tell a
-> real bug from a harmless rewrite. Six of them change behaviour. Under two seconds."
+> throwaway copy, and the project's own tests run against it. Twenty-seven breaks were caught.
+> Thirteen weren't. Then Faultline checks each survivor against real inputs, so it can tell a
+> real bug from a harmless rewrite. Eight of them change behaviour. Under three seconds."
 
-Highlight (box) `13 tests … green` and `6 proven regressions` on the same frame.
+Highlight (box) `13 tests … green` and `8 proven regressions` on the same frame.
 
 ## 0:40–1:15 — The proof, in the browser
 
-**On screen:** `http://localhost:8000` with `billing-fees` selected. **[needs F6]** for the
-matrix to be visible without scrolling; fallback: click the *Invoice late fees* card, then scroll
-to *Kill matrix* in one smooth move.
+**On screen:** `http://localhost:8000` with `billing-fees` selected. The matrix starts in the
+second half of the first screen, so no scrolling is needed before you start talking.
 
-1. Point at the trust card: `77 / 100 · FALSE GREEN`. (2 s)
+1. Point at the trust card: `71 / 100 · FALSE GREEN`. (2 s)
 2. Point at the matrix: one row per function, one column per kind of break, crimson where the
    break survived. (5 s)
-3. Click the crimson **Threshold Flatten** cell on `is_past_due`. It holds a single mutant,
-   so it opens on the right one today. (Multi-mutant cells such as `late_fee` open on a
-   *killed* tab until **F4** lands; pick the escaped tab by hand there.)
+3. Click the crimson **Threshold Flatten** cell on `is_past_due`; it holds one mutant, so it
+   opens directly on the escape. (Multi-mutant cells such as `late_fee` open on the first
+   *escaped* tab, labelled `1 · abs_strip (escaped)`, with the caught sibling beside it.)
 
 Panel content to hold on for ~8 s:
 
@@ -93,13 +94,14 @@ OK
 > "Faultline then writes the test that would have caught it, runs it green on the original
 > code and red on the broken copy, and only shows it to you if both are true."
 
-**[needs F3]** for the proof sentence to read in the right direction. Until then do not put the
-`proof:` line on screen; it currently prints original and mutant values the wrong way round.
+The `proof:` line is now safe to put on screen; it reads in the direction the reader expects,
+e.g. `is_past_due(-250, 0.25): original False → broken True`.
 
 ## 1:15–1:40 — The second blind spot: the sign nobody tested
 
-**On screen:** click the `late_fee` row, `abs_strip` mutant (today it sits in the *Mock Bypass*
-column, **[needs F7]** to move it under *Sign Flip*).
+**On screen:** click the `late_fee` row, *Sign Flip* cell, first tab `abs_strip`. The row also
+carries a `MOCKED` badge, which is worth one beat: the fixture's own tests patch `late_fee` out,
+so an edit there could never have been seen.
 
 ```
 -    return abs(min(raw, FEE_CAP))
@@ -136,9 +138,9 @@ fixture story says the abs() itself is the bug. Do not say "Faultline found the 
 
 ```bash
 $ python3 -m faultline scan benchmarks/corpus/billing-fees-hardened --quiet
-  mutants: 56 injected, 51 killed, 5 survived, 0 invalid
-  escaped: 0 proven regressions, 1 equivalent rewrites ruled out
-  trust  : 100/100 (A+) — HARDENED
+  mutants: 51 injected, 48 killed, 3 survived, 0 invalid
+  escaped: 2 proven regressions, 1 equivalent rewrites ruled out
+  trust  : 96/100 (A+) — HARDENED
 ```
 
 Then cut to the tail of `./eval.sh --fast` (pre-recorded, it takes ~20 s):
@@ -153,14 +155,21 @@ all gates passed
 ```
 
 **Voice-over:**
-> "Same feature, with a test suite that actually pins the behaviour: zero proven escapes, one
-> hundred out of one hundred. Across seven benchmark PRs, every hardened suite scores above
-> every weak one. Every escape Faultline reports is re-applied by a separate audit script that
-> shares no code with the mutator, and one command reproduces all of these numbers."
+> "Same feature, with a test suite that actually pins the behaviour: ninety-six out of one
+> hundred, and the two edits that still survive are both unpinned *constant values* rather than
+> logic the suite should have caught. Across seven benchmark PRs, every hardened suite scores
+> above every weak one, by at least nineteen points. Every escape Faultline reports is re-applied
+> by a separate audit script that shares no code with the mutator, and one command reproduces all
+> of these numbers."
 
-If F5 has not landed, say "every audited escape" rather than "every escape" (27 of 34 tool-proven
-escapes are audited today; 7 cannot be called by the audit).
-If F8 (field runs) has landed, replace the last sentence with one real-repo result on screen.
+Two honest caveats, say one of them, not both:
+
+> "The two remaining escapes on the hardened version are a promo-code length and a page-size
+> default: its tests compare against the constant instead of a literal, so nothing pins the
+> number itself. That is the kind of gap Faultline is for."
+
+or, if you have room, the field-run line: `itsdangerous` at a pinned commit, 297 tests green,
+60 mutants, 6 proven escapes.
 
 ## 2:25–2:40 — How it's built
 
@@ -177,7 +186,7 @@ If F8 (field runs) has landed, replace the last sentence with one real-repo resu
 
 ```
 Faultline — does your AI's green check mean anything?
-github.com/kketchup777-cpu/<repo>    ./eval.sh
+github.com/kketchup777-cpu/genhacks-faultline    ./eval.sh
 Python only · module-level functions are probed · built with AI coding agents (see project page)
 ```
 
@@ -192,8 +201,9 @@ Python only · module-level functions are probed · built with AI coding agents 
 - [ ] `./eval.sh --fast` exits 0 on the commit being recorded; numbers above still match.
 - [ ] `git status` clean except regenerated `ui/*.json|js` (don't film a dirty diff).
 - [ ] Browser shows `localhost:8000`, not a `file:///Users/...` path.
-- [ ] Panel logs do not show `/private/var/folders/...` or `/opt/homebrew/...` paths
-      (**[needs F9]**; otherwise crop the command line out of the log pane).
+- [ ] Panel logs do not show `/private/var/folders/...` or `/opt/homebrew/...` paths (the
+      report sanitises sandbox paths, so this should already hold; check one panel before
+      recording the long takes).
 - [ ] Final cut ≤ 2:59. Export 1080p. Captions burned in or uploaded as SRT.
 - [ ] YouTube: visibility Public or Unlisted, *Allow embedding* on. Paste the URL into Devpost
       and confirm the preview plays.

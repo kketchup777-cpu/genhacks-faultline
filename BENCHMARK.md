@@ -10,7 +10,7 @@ escape recall    : 0.944
 claim precision  : 1.000
 claim recall     : 1.000
 verdict accuracy : 1.000
-runtime          : ~13 s
+runtime          : ~14 s
 ```
 
 ## Corpus
@@ -111,7 +111,7 @@ product thesis: a 79-item list of maybes is worse than a 63-item list of proofs.
 | Faultline analysis, 358 mutants at 6 jobs | 13.7 |
 | ground-truth audit (18 labels) | 3.4 |
 | precision audit (27 findings) | 8.1 |
-| Faultline's own suite (91 tests) | 22.7 |
+| Faultline's own suite (93 tests) | 22.2 |
 
 The whole gate is under 30 s on an M-series laptop, which is what makes it usable on every PR.
 
