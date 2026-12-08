@@ -185,7 +185,7 @@ mutmut and Stryker exist; Faultline's code is our own and does not use or copy t
 ## Links
 
 - Code: `https://github.com/kketchup777-cpu/genhacks-faultline`
-- Demo video: 2:24 render. Use its embeddable URL in the Devpost video field.
+- Demo video (2:24, public YouTube): https://youtu.be/DBJfY60Dt6k
 - Try it: `git clone https://github.com/kketchup777-cpu/genhacks-faultline && cd genhacks-faultline && ./eval.sh` (Python 3.11+, nothing else)
 
 ## Image gallery (in this order)

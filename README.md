@@ -1,5 +1,7 @@
 # Faultline
 
+**[Watch the 2:24 demo video →](https://youtu.be/DBJfY60Dt6k)**
+
 **Your AI wrote the code and the tests. The tests are green. Faultline finds out what that
 green light is worth.**
 
