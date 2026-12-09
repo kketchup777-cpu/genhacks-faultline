@@ -170,7 +170,7 @@ about checking agent output — the disclosure should survive the same scrutiny 
 | Gemini 4 Neon; Google Antigravity | Neon coordinated the build and verification. Antigravity supported early scaffolding and task planning. |
 | Paseo / pi | Ran and coordinated the coding agents. |
 | ego-browser | Checked the report in a browser and captured the Devpost gallery at desktop and phone widths. |
-| macOS `say`; FFmpeg | Synthesised the narration and assembled the demo video. |
+| Kokoro v1.0 (local neural TTS); FFmpeg | Synthesised the demo narration and assembled the 2:31 hybrid demo video. |
 
 The analysis runs locally and does not call a language model.
 
@@ -185,7 +185,7 @@ mutmut and Stryker exist; Faultline's code is our own and does not use or copy t
 ## Links
 
 - Code: `https://github.com/kketchup777-cpu/genhacks-faultline`
-- Demo video (2:24, public YouTube): https://youtu.be/DBJfY60Dt6k
+- Demo video (2:31, public YouTube): https://youtu.be/20R80znJECc
 - Try it: `git clone https://github.com/kketchup777-cpu/genhacks-faultline && cd genhacks-faultline && ./eval.sh` (Python 3.11+, nothing else)
 
 ## Image gallery (in this order)

@@ -1,6 +1,6 @@
 # Faultline
 
-**[Watch the 2:24 demo video →](https://youtu.be/DBJfY60Dt6k)**
+**[Watch the 2:31 demo video →](https://youtu.be/20R80znJECc)**
 
 **Your AI wrote the code and the tests. The tests are green. Faultline finds out what that
 green light is worth.**
@@ -329,7 +329,7 @@ reviewed every result; the entrant did not hand-write the implementation.
 | Gemini 4 Neon; Google Antigravity | Neon coordinated the build and verification. Antigravity supported early scaffolding and task planning. |
 | Paseo / pi | Ran and coordinated the coding agents. |
 | ego-browser | Checked the report in a browser and captured the Devpost gallery at desktop and phone widths. |
-| macOS `say`; FFmpeg | Synthesised the narration and assembled the demo video. |
+| Kokoro v1.0 (local neural TTS); FFmpeg | Synthesised the demo narration and assembled the 2:31 hybrid demo video. |
 
 The analysis runs locally and does not call a language model.
 
